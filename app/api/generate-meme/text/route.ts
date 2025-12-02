@@ -26,14 +26,14 @@ export async function POST(request: NextRequest) {
     // TODO: Call Image Render Agent (DALL-E or HuggingFace)
     const imageUrl = await renderMemeImage(template, captions)
 
-    // Placeholder response
-    const meme = {
-      topText: captions.topText || "WHEN YOU",
-      bottomText: captions.bottomText || prompt.toUpperCase(),
-      template: template || "Drake Format",
-      imageUrl: imageUrl,
-      analysis: `Generated meme based on: "${prompt}"`,
-    }
+  // Placeholder response
+  const meme = {
+    topText: captions.topText || "ME WHEN",
+    bottomText: captions.bottomText || prompt.toUpperCase(),
+    template: template || "Drake Format",
+    imageUrl: imageUrl,
+    analysis: `Generated meme based on: "${prompt}"`,
+  }
 
     return NextResponse.json({ meme })
   } catch (error) {
@@ -52,7 +52,7 @@ async function selectMemeTemplate(prompt: string): Promise<string> {
 async function generateCaptions(prompt: string, template: string): Promise<{ topText: string; bottomText: string }> {
   // Call GPT-4o to generate witty captions
   return {
-    topText: "WHEN YOU",
+    topText: "ME WHEN",
     bottomText: prompt.toUpperCase(),
   }
 }
