@@ -1,14 +1,36 @@
 "use client"
 
 import type React from "react"
-
 import { useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import { Camera, Upload, Loader2, X } from "lucide-react"
 import { generateMemeFromImage } from "@/lib/api/generate-meme"
+import { generateAIMeme } from "@/lib/api/generate-ai-meme"
 import type { GeneratedMeme } from "@/types/meme"
 import Image from "next/image"
+
+// Modal component for webcam preview
+function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+      <div className="bg-white p-4 rounded-lg relative max-w-lg w-full">{children}</div>
+      <Button
+        variant="ghost"
+        className="absolute top-4 right-4 text-white"
+        onClick={onClose}
+      >
+        <X />
+      </Button>
+    </div>
+  )
+}
 
 interface ImageToMemeModeProps {
   onMemeGenerated: (meme: GeneratedMeme) => void
@@ -16,13 +38,26 @@ interface ImageToMemeModeProps {
   setIsGenerating: (value: boolean) => void
 }
 
-export function ImageToMemeMode({ onMemeGenerated, isGenerating, setIsGenerating }: ImageToMemeModeProps) {
+export function ImageToMemeMode({
+  onMemeGenerated,
+  isGenerating,
+  setIsGenerating,
+}: ImageToMemeModeProps) {
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   const [imageFile, setImageFile] = useState<File | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const videoRef = useRef<HTMLVideoElement>(null)
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState(false)
   const [isCameraActive, setIsCameraActive] = useState(false)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // Handle Enter key to generate meme
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter") {
+      handleGenerate()
+    }
+  }
+
+  // Upload from file
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file) {
@@ -35,63 +70,72 @@ export function ImageToMemeMode({ onMemeGenerated, isGenerating, setIsGenerating
     }
   }
 
-  const handleCameraCapture = async () => {
-    if (!isCameraActive) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true })
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-          setIsCameraActive(true)
-        }
-      } catch (error) {
-        console.error("Error accessing camera:", error)
-        alert("Could not access camera. Please check permissions.")
-      }
-    } else {
-      // Capture photo from video
+  // Open modal and start camera
+  const openCameraModal = async () => {
+    setIsCameraModalOpen(true)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true })
       if (videoRef.current) {
-        const canvas = document.createElement("canvas")
-        canvas.width = videoRef.current.videoWidth
-        canvas.height = videoRef.current.videoHeight
-        const ctx = canvas.getContext("2d")
-        ctx?.drawImage(videoRef.current, 0, 0)
-
-        canvas.toBlob((blob) => {
-          if (blob) {
-            const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" })
-            setImageFile(file)
-            setSelectedImage(canvas.toDataURL())
-
-            // Stop camera
-            const stream = videoRef.current?.srcObject as MediaStream
-            stream?.getTracks().forEach((track) => track.stop())
-            setIsCameraActive(false)
-          }
-        }, "image/jpeg")
+        videoRef.current.srcObject = stream
+        setIsCameraActive(true)
       }
+    } catch (err) {
+      console.error("Error accessing camera:", err)
+      alert("Could not access camera. Please check permissions.")
+      setIsCameraModalOpen(false)
     }
   }
 
-  const handleClearImage = () => {
-    setSelectedImage(null)
-    setImageFile(null)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ""
-    }
-    // Stop camera if active
-    if (isCameraActive && videoRef.current) {
+  // Stop camera stream
+  const stopCamera = () => {
+    if (videoRef.current) {
       const stream = videoRef.current.srcObject as MediaStream
       stream?.getTracks().forEach((track) => track.stop())
       setIsCameraActive(false)
     }
+    setIsCameraModalOpen(false)
   }
 
-  const handleGenerate = async () => {
-    if (!imageFile || isGenerating) return
+  // Capture photo
+  const capturePhoto = () => {
+    if (videoRef.current) {
+      const canvas = document.createElement("canvas")
+      canvas.width = videoRef.current.videoWidth
+      canvas.height = videoRef.current.videoHeight
+      const ctx = canvas.getContext("2d")
+      ctx?.drawImage(videoRef.current, 0, 0)
+      canvas.toBlob((blob) => {
+        if (blob) {
+          const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" })
+          setImageFile(file)
+          setSelectedImage(canvas.toDataURL())
+        }
+      }, "image/jpeg")
+    }
+    stopCamera()
+  }
 
+  // Clear selected image
+  const handleClearImage = () => {
+    setSelectedImage(null)
+    setImageFile(null)
+    if (fileInputRef.current) fileInputRef.current.value = ""
+  }
+
+  // Generate meme
+  const handleGenerate = async () => {
+    if (isGenerating) return
     setIsGenerating(true)
+
     try {
-      const meme = await generateMemeFromImage(imageFile)
+      let meme: GeneratedMeme
+      if (imageFile) {
+        // Existing flow: user uploaded image
+        meme = await generateMemeFromImage(imageFile)
+      } else {
+        // AI generates meme (random meme of a person)
+        meme = await generateAIMeme()
+      }
       onMemeGenerated(meme)
     } catch (error) {
       console.error("Failed to generate meme:", error)
@@ -102,35 +146,43 @@ export function ImageToMemeMode({ onMemeGenerated, isGenerating, setIsGenerating
   }
 
   return (
-    <Card className="border-2">
+    <Card className="border-2" onKeyDown={handleKeyDown} tabIndex={0}>
       <CardHeader>
         <CardTitle className="text-2xl flex items-center gap-2">
           <Camera className="h-6 w-6 text-secondary" />
           Image to Meme Mode
         </CardTitle>
-        <CardDescription className="text-base">Upload a photo or use your webcam to create a meme</CardDescription>
+        <CardDescription className="text-base">
+          Upload a photo or use your webcam to create a meme
+        </CardDescription>
       </CardHeader>
+
       <CardContent className="space-y-6">
-        {/* Image Preview or Camera */}
+        {/* Image preview */}
         <div className="relative aspect-video bg-muted rounded-lg overflow-hidden flex items-center justify-center">
-          {isCameraActive ? (
-            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-          ) : selectedImage ? (
+          {selectedImage ? (
             <>
-              <Image src={selectedImage || "/placeholder.svg"} alt="Selected image" fill className="object-contain" />
-              <Button variant="secondary" size="icon" className="absolute top-2 right-2" onClick={handleClearImage}>
+              <Image src={selectedImage} alt="Selected" fill className="object-contain" />
+              <Button
+                variant="secondary"
+                size="icon"
+                className="absolute top-2 right-2"
+                onClick={handleClearImage}
+              >
                 <X className="h-4 w-4" />
               </Button>
             </>
           ) : (
             <div className="text-center p-8">
               <Upload className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-              <p className="text-muted-foreground">Upload an image or capture with webcam</p>
+              <p className="text-muted-foreground">
+                Upload an image or capture with webcam
+              </p>
             </div>
           )}
         </div>
 
-        {/* Upload/Camera Controls */}
+        {/* Upload / Webcam buttons */}
         <div className="grid grid-cols-2 gap-4">
           <input
             ref={fileInputRef}
@@ -144,41 +196,51 @@ export function ImageToMemeMode({ onMemeGenerated, isGenerating, setIsGenerating
             variant="outline"
             onClick={() => fileInputRef.current?.click()}
             disabled={isGenerating || isCameraActive}
-            className="h-12"
           >
-            <Upload className="mr-2 h-5 w-5" />
-            Upload Image
+            <Upload className="mr-2 h-5 w-5" /> Upload Image
           </Button>
           <Button
             variant="outline"
-            onClick={handleCameraCapture}
+            onClick={openCameraModal}
             disabled={isGenerating || !!selectedImage}
-            className="h-12 bg-transparent"
           >
-            <Camera className="mr-2 h-5 w-5" />
-            {isCameraActive ? "Capture Photo" : "Use Webcam"}
+            <Camera className="mr-2 h-5 w-5" /> Use Webcam
           </Button>
         </div>
 
         <Button
           onClick={handleGenerate}
-          disabled={!selectedImage || isGenerating}
+          disabled={isGenerating}
           className="w-full h-12 text-lg font-semibold"
-          size="lg"
         >
           {isGenerating ? (
             <>
-              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              Analyzing & Generating...
+              <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Analyzing & Generating...
             </>
           ) : (
             <>
-              <Camera className="mr-2 h-5 w-5" />
-              Generate Meme
+              <Camera className="mr-2 h-5 w-5" /> Generate Meme
             </>
           )}
         </Button>
       </CardContent>
+
+      {/* Camera Modal */}
+      {isCameraModalOpen && (
+        <Modal onClose={stopCamera}>
+          <div className="relative w-full h-[400px] bg-black rounded-lg overflow-hidden">
+            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-4">
+              <Button variant="secondary" size="sm" onClick={capturePhoto}>
+                Capture
+              </Button>
+              <Button variant="outline" size="sm" onClick={stopCamera}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </Card>
   )
 }
