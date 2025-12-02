@@ -1,11 +1,13 @@
-import { type NextRequest, NextResponse } from "next/server"
+// app/api/tts/route.ts
+import { NextRequest, NextResponse } from "next/server"
+import OpenAI from "openai"
 
-/**
- * API Route: Text-to-Speech Narration
- *
- * TODO: Implement Narration Agent using TTS API
- * Options: ElevenLabs, Amazon Polly, Google Cloud TTS, or OpenAI TTS
- */
+export const runtime = "nodejs"
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+})
+
 export async function POST(request: NextRequest) {
   try {
     const { text } = await request.json()
@@ -14,10 +16,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Text is required" }, { status: 400 })
     }
 
-    // TODO: Call TTS API (e.g., ElevenLabs, OpenAI TTS)
     const audioBuffer = await generateSpeech(text)
 
-    // Return audio file
     return new NextResponse(audioBuffer, {
       headers: {
         "Content-Type": "audio/mpeg",
@@ -25,16 +25,19 @@ export async function POST(request: NextRequest) {
       },
     })
   } catch (error) {
-    console.error("Error in text-to-speech:", error)
+    console.error("Error in TTS:", error)
     return NextResponse.json({ error: "Failed to generate speech" }, { status: 500 })
   }
 }
 
-// TODO: Implement TTS function
 async function generateSpeech(text: string): Promise<Buffer> {
-  // Call TTS API to convert text to speech
-  // Return audio buffer
+  const result = await openai.audio.speech.create({
+    model: "gpt-4o-mini-tts",
+    voice: "alloy",
+    input: text,
+    response_format: "mp3",
+  })
 
-  // Placeholder: return empty buffer
-  return Buffer.from([])
+  const arrayBuffer = await result.arrayBuffer()
+  return Buffer.from(arrayBuffer)
 }
