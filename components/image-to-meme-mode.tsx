@@ -263,6 +263,11 @@ const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
           )}
         </Button>
       </CardContent>
+      {/* Text Under the button to type enter or click button */}
+      <p className="text-center text-sm text-muted-foreground">
+        Press <strong>Enter</strong> to generate or <strong>Click</strong> the button above!
+      </p>
+
 
       {/* Camera Modal */}
       {isCameraModalOpen && (
