@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
     const memePrompt = analysis.description;
     const template = await selectMemeTemplate(memePrompt);
     const captions = await generateCaptions(memePrompt, template, analysis);
-    const imageUrl = await renderMemeImage(template, captions); // (TODO)
+    const imageUrl = await renderMemeImage(base64Image, captions); // (TODO)
 
     //
     // Final response object
@@ -228,10 +228,72 @@ Return JSON: { "topText": "", "bottomText": "" }
   }
 }
 
-/** Image Render Agent placeholder */
+import sharp from "sharp";
+import fs from "fs";
+import path from "path";
+
+// Load and encode Impact font as base64 once
+const impactFontPath = path.join(process.cwd(), "public", "Impact.ttf");
+const impactFontBase64 = fs.readFileSync(impactFontPath).toString("base64");
+
 async function renderMemeImage(
-  template: string,
+  originalBase64: string,
   captions: { topText: string; bottomText: string }
 ): Promise<string> {
-  return ""; // TODO: integrate DALL-E or Nano Banana
+  try {
+    const cleanBase64 = originalBase64.replace(/^data:image\/\w+;base64,/, "");
+    const buffer = Buffer.from(cleanBase64, "base64");
+
+    const image = sharp(buffer);
+    const metadata = await image.metadata();
+    const width = metadata.width || 800;
+    const height = metadata.height || 800;
+
+    const top = captions.topText.toUpperCase();
+    const bottom = captions.bottomText.toUpperCase();
+
+    const svg = `
+      <svg width="${width}" height="${height}">
+        <defs>
+          <style type="text/css">
+            @font-face {
+              font-family: 'ImpactCustom';
+              src: url("data:font/ttf;base64,${impactFontBase64}") format("truetype");
+            }
+          </style>
+        </defs>
+
+        <style>
+          .memeText {
+            font-family: 'ImpactCustom';
+            fill: white;
+            stroke: black;
+            stroke-width: 8px;
+            font-size: ${Math.floor(height * 0.08)}px;
+            text-anchor: middle;
+            dominant-baseline: middle;
+          }
+        </style>
+
+        <text x="${width / 2}" y="${height * 0.12}" class="memeText">${top}</text>
+        <text x="${width / 2}" y="${height * 0.92}" class="memeText">${bottom}</text>
+      </svg>
+    `;
+
+    const finalBuffer = await image
+      .composite([
+        {
+          input: Buffer.from(svg),
+          top: 0,
+          left: 0,
+        },
+      ])
+      .jpeg({ quality: 90 })
+      .toBuffer();
+
+    return `data:image/jpeg;base64,${finalBuffer.toString("base64")}`;
+  } catch (err) {
+    console.error("Render agent error:", err);
+    return "";
+  }
 }

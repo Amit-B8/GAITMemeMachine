@@ -1,4 +1,5 @@
 import type { GeneratedMeme } from "@/types/meme"
+import { de } from "date-fns/locale"
 
 /**
  * Generate a meme from a text prompt
