@@ -1,107 +1,143 @@
-import { type NextRequest, NextResponse } from "next/server"
-import OpenAI from "openai"
+import { NextRequest, NextResponse } from "next/server";
+import OpenAI from "openai";
 
 // Initialize OpenAI client
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
-})
+});
 
 /**
- * API Route: Generate meme from uploaded image
- *
- * TODO: Implement the following AI agents:
- * 1. Vision Agent - Analyze image with GPT-4o Vision ✅ IMPLEMENTED
- * 2. Template Selection Agent - Choose meme format
- * 3. Caption Agent - Generate captions ✅ IMPLEMENTED
- * 4. Image Render Agent - Create final meme
+ * POST /api/generate-meme/image
+ * Accepts either:
+ *   - JSON: { imageBase64: "data:image/jpeg;base64,..." }
+ *   - multipart/form-data: { image: File }
  */
 export async function POST(request: NextRequest) {
   try {
-    const formData = await request.formData()
-    const imageFile = formData.get("image") as File
+    let base64Image: string | null = null;
+    const contentType = request.headers.get("content-type") || "";
 
-    if (!imageFile) {
-      return NextResponse.json({ error: "Image is required" }, { status: 400 })
+    //
+    // 1. JSON (Frontend compressed base64)
+    //
+    if (contentType.includes("application/json")) {
+      const body = await request.json();
+      base64Image = body.imageBase64;
+
+      if (!base64Image) {
+        return NextResponse.json(
+          { error: "imageBase64 is required" },
+          { status: 400 }
+        );
+      }
     }
 
-    // Call Vision Agent (GPT-4o Vision) - Analyzes the uploaded image
-    const analysis = await analyzeImageWithVision(imageFile)
+    //
+    // 2. multipart/form-data (fallback for file uploads)
+    //
+    else if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const blob = formData.get("image");
 
-    // Convert analysis to meme prompt
-    const memePrompt = analysis.description
+      if (!(blob instanceof Blob)) {
+        return NextResponse.json(
+          { error: "Invalid or missing file upload" },
+          { status: 400 }
+        );
+      }
 
-    // Call Template Selection Agent
-    const template = await selectMemeTemplate(memePrompt)
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      const mime = blob.type || "image/jpeg";
+      base64Image = `data:${mime};base64,${buffer.toString("base64")}`;
+    }
 
-    // Call Caption Agent - Generates witty captions based on image analysis
-    const captions = await generateCaptions(memePrompt, template, analysis)
+    //
+    // 3. Unsupported content type
+    //
+    else {
+      return NextResponse.json(
+        { error: "Unsupported content type" },
+        { status: 415 }
+      );
+    }
 
-    // TODO: Call Image Render Agent
-    const imageUrl = await renderMemeImage(template, captions)
+    //
+    // 🔥 Run Vision Agent (now accepts a base64 string)
+    //
+    const analysis = await analyzeImageWithVision(base64Image);
 
-    // Placeholder response
+    //
+    // Meme creation pipeline
+    //
+    const memePrompt = analysis.description;
+    const template = await selectMemeTemplate(memePrompt);
+    const captions = await generateCaptions(memePrompt, template, analysis);
+    const imageUrl = await renderMemeImage(template, captions); // (TODO)
+
+    //
+    // Final response object
+    //
     const meme = {
-      topText: captions.topText || "THIS IMAGE",
-      bottomText: captions.bottomText || "MADE ME LAUGH",
-      template: template || "Generic Meme",
-      imageUrl: imageUrl,
-      analysis: analysis.description || "Image analyzed successfully",
-    }
+      topText: captions.topText,
+      bottomText: captions.bottomText,
+      template,
+      imageUrl,
+      analysis: analysis.description,
+    };
 
-    return NextResponse.json({ meme })
+    return NextResponse.json({ meme });
   } catch (error) {
-    console.error("Error in image-to-meme generation:", error)
-    return NextResponse.json({ error: "Failed to generate meme" }, { status: 500 })
+    console.error("❌ Error in image-to-meme route:", error);
+    return NextResponse.json(
+      { error: "Failed to process meme generation" },
+      { status: 500 }
+    );
   }
 }
 
-// Vision Agent: Analyzes uploaded image using GPT-4o Vision
+/**
+ * Vision Agent (GPT-4o Vision)
+ * Accepts base64 string: data:image/jpeg;base64,...
+ */
 async function analyzeImageWithVision(
-  imageFile: File,
+  base64Image: string
 ): Promise<{ description: string; emotions: string[]; objects: string[] }> {
-  // Check if API key is configured
   if (!process.env.OPENAI_API_KEY) {
-    console.warn("OPENAI_API_KEY not set, using fallback analysis")
+    console.warn("⚠️ OPENAI_API_KEY missing - using fallback");
     return {
       description: "An image that could be turned into a meme",
       emotions: ["neutral"],
       objects: ["unknown"],
-    }
+    };
   }
 
   try {
-    // Convert File to base64 for OpenAI Vision API
-    const arrayBuffer = await imageFile.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
-    const base64Image = buffer.toString("base64")
-    const mimeType = imageFile.type || "image/jpeg"
+    // Extract mime + pure base64
+    const mimeType =
+      base64Image.split(";")[0].replace("data:", "") || "image/jpeg";
+    const pureBase64 =
+      base64Image.split("base64,")[1] || base64Image;
 
+    //
+    // Vision API Request
+    //
     const response = await openai.chat.completions.create({
-      model: "gpt-4o", // GPT-4o has vision capabilities
+      model: "gpt-4o",
       messages: [
         {
           role: "user",
           content: [
             {
               type: "text",
-              text: `Analyze this image and provide a detailed description that would be useful for creating a meme. Focus on:
-1. What's happening in the image (actions, expressions, situations)
-2. The emotional tone (funny, serious, awkward, etc.)
-3. Key objects, people, or elements
-4. Any text or signs visible
-5. The overall vibe/mood
-
-Return a JSON object with:
-- "description": A detailed, meme-worthy description of what's happening
-- "emotions": Array of emotions/feelings detected (e.g., ["surprise", "joy", "confusion"])
-- "objects": Array of key objects/elements (e.g., ["person", "coffee", "laptop"])
-
-Make the description funny, relatable, and perfect for meme caption generation.`,
+              text: `Analyze this image and return ONLY JSON with:
+- description
+- emotions[]
+- objects[]`,
             },
             {
               type: "image_url",
               image_url: {
-                url: `data:${mimeType};base64,${base64Image}`,
+                url: `data:${mimeType};base64,${pureBase64}`,
               },
             },
           ],
@@ -109,142 +145,93 @@ Make the description funny, relatable, and perfect for meme caption generation.`
       ],
       max_tokens: 300,
       response_format: { type: "json_object" },
-    })
+    });
 
-    const content = response.choices[0]?.message?.content
-    if (!content) {
-      throw new Error("No response from OpenAI Vision")
-    }
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error("Vision returned empty");
 
-    const analysis = JSON.parse(content) as {
-      description: string
-      emotions: string[]
-      objects: string[]
-    }
+    const analysis = JSON.parse(content);
 
-    console.log(`✅ Image analyzed: ${analysis.description}`)
     return {
       description: analysis.description || "An interesting image",
       emotions: analysis.emotions || ["neutral"],
       objects: analysis.objects || ["unknown"],
-    }
-  } catch (error) {
-    console.error("Error analyzing image with Vision:", error)
-    // Fallback analysis
+    };
+  } catch (err) {
+    console.error("❌ Vision Agent error:", err);
+
     return {
       description: "An image that could be turned into a meme",
       emotions: ["neutral"],
       objects: ["unknown"],
-    }
+    };
   }
 }
 
+/** Template Agent (placeholder) */
 async function selectMemeTemplate(prompt: string): Promise<string> {
-  return "Generic Meme" // Placeholder
+  return "Generic Meme";
 }
 
-// Caption Agent: Generates witty captions based on image analysis
+/** Caption Agent */
 async function generateCaptions(
   prompt: string,
   template: string,
-  imageAnalysis?: { description: string; emotions: string[]; objects: string[] },
+  imageAnalysis?: { description: string; emotions: string[]; objects: string[] }
 ): Promise<{ topText: string; bottomText: string }> {
-  // Check if API key is configured
   if (!process.env.OPENAI_API_KEY) {
-    console.warn("OPENAI_API_KEY not set, using fallback captions")
-    return {
-      topText: "THIS IMAGE",
-      bottomText: "MADE ME LAUGH",
-    }
+    return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
   }
 
   try {
-    // Create an optimized prompt that uses the image analysis
-    const systemPrompt = `You are an expert meme caption generator with deep knowledge of internet culture, humor styles, and viral meme formats. Your job is to create captions that are:
+    const systemPrompt = `You create funny, punchy meme captions...`;
 
-1. **Witty & Humorous**: Use wordplay, irony, or unexpected twists
-2. **Relatable**: Capture universal experiences people can instantly connect with
-3. **Concise**: Top text: 2-4 words max. Bottom text: 3-6 words max
-4. **Style-Appropriate**: Match the meme template's typical humor style
-5. **Image-Aware**: Reference what's actually happening in the image
-6. **Tone Flexibility**: Be sarcastic, dark, wholesome, or absurd based on context
-
-IMPORTANT: Return ONLY valid JSON with "topText" and "bottomText" fields. No explanations, no markdown, just pure JSON.`
-
-    // Build user prompt with image context
-    const imageContext = imageAnalysis
-      ? `\n\nImage Analysis:
+    const context = imageAnalysis
+      ? `
+Image:
 - Description: ${imageAnalysis.description}
-- Emotions detected: ${imageAnalysis.emotions.join(", ")}
-- Key elements: ${imageAnalysis.objects.join(", ")}`
-      : ""
+- Emotions: ${imageAnalysis.emotions.join(", ")}
+- Objects: ${imageAnalysis.objects.join(", ")}
+`
+      : "";
 
-    const userPrompt = `Create meme captions based on this image analysis: "${prompt}"
-${imageContext}
-
+    const requestPrompt = `
+Caption this meme:
+${prompt}
+${context}
 Template: ${template}
-
-Generate captions that are funny, relatable, and match the ${template} style. Make them punchy and memorable. The captions should reference what's happening in the image.
-
-Return as JSON:
-{
-  "topText": "your top caption here",
-  "bottomText": "your bottom caption here"
-}`
+Return JSON: { "topText": "", "bottomText": "" }
+`;
 
     const response = await openai.chat.completions.create({
-      model: "gpt-4o", // Using GPT-4o for best quality captions
+      model: "gpt-4o",
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "user", content: requestPrompt },
       ],
-      temperature: 0.95, // High temperature for maximum creativity and humor variation
+      temperature: 0.9,
       max_tokens: 200,
-      response_format: { type: "json_object" }, // Force JSON response for reliable parsing
-    })
+      response_format: { type: "json_object" },
+    });
 
-    const content = response.choices[0]?.message?.content
-    if (!content) {
-      throw new Error("No response from OpenAI")
-    }
+    const captions = JSON.parse(
+      response.choices[0]?.message?.content || "{}"
+    );
 
-    // Parse the JSON response
-    const captions = JSON.parse(content) as { topText: string; bottomText: string }
-
-    // Validate and return
-    if (!captions.topText || !captions.bottomText) {
-      throw new Error("Invalid caption format from AI")
-    }
-
-    const finalCaptions = {
-      topText: captions.topText.toUpperCase().trim(),
-      bottomText: captions.bottomText.toUpperCase().trim(),
-    }
-
-    console.log(`✅ Generated captions from image: "${finalCaptions.topText}" / "${finalCaptions.bottomText}"`)
-    return finalCaptions
-  } catch (error) {
-    console.error("Error generating captions from image:", error)
-
-    // Provide more specific error information
-    if (error instanceof Error) {
-      if (error.message.includes("API key")) {
-        console.error("❌ OpenAI API key is invalid or missing")
-      } else if (error.message.includes("rate limit")) {
-        console.error("❌ OpenAI rate limit exceeded")
-      } else {
-        console.error(`❌ OpenAI error: ${error.message}`)
-      }
-    }
-
-    // Fallback to simple captions if AI fails
     return {
-      topText: "THIS IMAGE",
-      bottomText: "MADE ME LAUGH",
-    }
+      topText: (captions.topText || "THIS IMAGE").toUpperCase(),
+      bottomText: (captions.bottomText || "MADE ME LAUGH").toUpperCase(),
+    };
+  } catch (err) {
+    console.error("❌ Caption Agent error:", err);
+    return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
   }
 }
 
-async function renderMemeImage(template: string, captions: { topText: string; bottomText: string }): Promise<string> {
-  return "" // Return empty for now
+/** Image Render Agent placeholder */
+async function renderMemeImage(
+  template: string,
+  captions: { topText: string; bottomText: string }
+): Promise<string> {
+  return ""; // TODO: integrate DALL-E or Nano Banana
 }

@@ -28,24 +28,30 @@ export async function generateMemeFromText(prompt: string): Promise<GeneratedMem
  * Generate a meme from an uploaded image
  * TODO: Implement Vision Agent for image analysis
  */
-export async function generateMemeFromImage(imageFile: File): Promise<GeneratedMeme> {
+/**
+ * Generate a meme from an uploaded image (base64)
+ */
+export async function generateMemeFromImage(
+  imageBase64: string
+): Promise<GeneratedMeme> {
   try {
-    const formData = new FormData()
-    formData.append("image", imageFile)
-
     const response = await fetch("/api/generate-meme/image", {
       method: "POST",
-      body: formData,
-    })
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ imageBase64 }),
+    });
 
     if (!response.ok) {
-      throw new Error("Failed to generate meme")
+      throw new Error("Failed to generate meme");
     }
 
-    const data = await response.json()
-    return data.meme
+    const data = await response.json();
+    return data.meme;
   } catch (error) {
-    console.error("Error generating meme from image:", error)
-    throw error
+    console.error("Error generating meme from image:", error);
+    throw error;
   }
 }
+

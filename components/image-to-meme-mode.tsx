@@ -50,6 +50,31 @@ export function ImageToMemeMode({
   const videoRef = useRef<HTMLVideoElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // --- Image Compression Helper ---
+  const compressBase64 = async (base64: string): Promise<string> => {
+    return new Promise((resolve) => {
+      const img = typeof window !== "undefined" ? new window.Image() : null;
+      if (!img) return base64; // fallback, no compression on server
+
+      img.src = base64;
+
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const MAX = 900;
+        const scale = MAX / Math.max(img.width, img.height);
+
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        resolve(canvas.toDataURL("image/jpeg", 0.7));
+      };
+    });
+  };
+
+
   // Handle Enter key to generate meme
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Enter") {
@@ -58,17 +83,28 @@ export function ImageToMemeMode({
   }
 
   // Upload from file
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      setImageFile(file)
-      const reader = new FileReader()
-      reader.onload = (event) => {
-        setSelectedImage(event.target?.result as string)
-      }
-      reader.readAsDataURL(file)
-    }
+const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  let file = e.target.files?.[0];
+  if (!file) return;
+
+  // Block HEIC (not supported)
+  const ext = file.name.toLowerCase().split(".").pop();
+  if (ext === "heic" || file.type === "image/heic") {
+    alert("HEIC images are not supported. Please upload JPG or PNG.");
+    return;
   }
+
+  // Convert to preview
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    setSelectedImage(event.target?.result as string);
+  };
+  reader.readAsDataURL(file);
+
+  // Save file for now (we will convert to base64 before sending)
+  setImageFile(file);
+};
+
 
   // Open modal and start camera
   const openCameraModal = async () => {
@@ -106,11 +142,12 @@ export function ImageToMemeMode({
       ctx?.drawImage(videoRef.current, 0, 0)
       canvas.toBlob((blob) => {
         if (blob) {
-          const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" })
-          setImageFile(file)
-          setSelectedImage(canvas.toDataURL())
+          const dataUrl = canvas.toDataURL("image/jpeg");
+          setSelectedImage(dataUrl);
+          setImageFile(null); // We send base64 instead of a File now
         }
-      }, "image/jpeg")
+});
+
     }
     stopCamera()
   }
@@ -128,15 +165,17 @@ export function ImageToMemeMode({
     setIsGenerating(true)
 
     try {
-      let meme: GeneratedMeme
-      if (imageFile) {
-        // Existing flow: user uploaded image
-        meme = await generateMemeFromImage(imageFile)
+      let meme: GeneratedMeme;
+
+      if (selectedImage) {
+        // If user uploaded or took a photo, compress + send base64
+        const compressed = await compressBase64(selectedImage);
+        meme = await generateMemeFromImage(compressed);
       } else {
-        // AI generates meme (random meme of a person)
-        meme = await generateAIMeme()
+        // No image selected — use AI random meme generator
+        meme = await generateAIMeme();
       }
-      onMemeGenerated(meme)
+      onMemeGenerated(meme);
     } catch (error) {
       console.error("Failed to generate meme:", error)
       alert("Failed to generate meme. Please try again.")
