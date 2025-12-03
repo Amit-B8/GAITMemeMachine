@@ -1,3 +1,4 @@
+// app/components/meme-display.tsx
 "use client"
 
 import { useState } from "react"
@@ -10,9 +11,11 @@ import Image from "next/image"
 
 interface MemeDisplayProps {
   meme: GeneratedMeme
+  onRegenerate?: () => void | Promise<void>
+  isRegenerating?: boolean
 }
 
-export function MemeDisplay({ meme }: MemeDisplayProps) {
+export function MemeDisplay({ meme, onRegenerate, isRegenerating }: MemeDisplayProps) {
   const [isPlaying, setIsPlaying] = useState(false)
 
   const handleReadAloud = async () => {
@@ -30,11 +33,12 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
         const audio = new Audio(audioUrl)
         audio.play()
         audio.onended = () => setIsPlaying(false)
+      } else {
+        throw new Error("TTS request failed")
       }
     } catch (error) {
       console.error("TTS failed:", error)
       alert("Text-to-speech failed. Please try again.")
-      setIsPlaying(false)
     } finally {
       setIsPlaying(false)
     }
@@ -47,7 +51,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
         return
       }
 
-      // Fetch the image data
       const response = await fetch(meme.imageUrl)
       if (!response.ok) {
         throw new Error("Failed to fetch image")
@@ -56,7 +59,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
 
-      // Create a temporary link and trigger download
       const link = document.createElement("a")
       link.href = url
       link.download = `meme-${Date.now()}.png`
@@ -106,7 +108,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
               className="object-contain"
             />
           ) : (
-            // Placeholder meme display
             <div className="w-full h-full flex flex-col items-center justify-between p-8 bg-muted">
               <div className="text-3xl font-black text-center text-foreground drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] uppercase">
                 {meme.topText}
@@ -139,6 +140,7 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
             )}
             Read Aloud
           </Button>
+
           <Button
             variant="outline"
             onClick={handleDownload}
@@ -147,6 +149,7 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
             <Download className="mr-2 h-4 w-4" />
             Download
           </Button>
+
           <Button
             variant="outline"
             onClick={handleShare}
@@ -155,8 +158,18 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
             <Share2 className="mr-2 h-4 w-4" />
             Share
           </Button>
-          <Button variant="outline" className="h-12 bg-transparent">
-            <RefreshCw className="mr-2 h-4 w-4" />
+
+          <Button
+            variant="outline"
+            onClick={onRegenerate}
+            disabled={isRegenerating || !onRegenerate}
+            className="h-12 bg-transparent"
+          >
+            {isRegenerating ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="mr-2 h-4 w-4" />
+            )}
             Regenerate
           </Button>
         </div>

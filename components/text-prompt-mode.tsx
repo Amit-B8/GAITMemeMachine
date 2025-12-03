@@ -1,3 +1,4 @@
+// app/components/text-prompt-mode.tsx
 "use client"
 
 import { useState } from "react"
@@ -12,9 +13,16 @@ interface TextPromptModeProps {
   onMemeGenerated: (meme: GeneratedMeme) => void
   isGenerating: boolean
   setIsGenerating: (value: boolean) => void
+  // new: let parent know what to use for regenerate
+  onSetLastGeneration: (info: { mode: "text"; prompt: string }) => void
 }
 
-export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating }: TextPromptModeProps) {
+export function TextPromptMode({
+  onMemeGenerated,
+  isGenerating,
+  setIsGenerating,
+  onSetLastGeneration,
+}: TextPromptModeProps) {
   const [prompt, setPrompt] = useState("")
 
   const handleGenerate = async () => {
@@ -24,6 +32,7 @@ export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating 
     try {
       const meme = await generateMemeFromText(prompt)
       onMemeGenerated(meme)
+      onSetLastGeneration({ mode: "text", prompt })
     } catch (error) {
       console.error("Failed to generate meme:", error)
       alert("Failed to generate meme. Please try again.")
@@ -46,7 +55,9 @@ export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating 
           <Sparkles className="h-6 w-6 text-primary" />
           Text Prompt Mode
         </CardTitle>
-        <CardDescription className="text-base">Describe a scenario and let AI create the perfect meme</CardDescription>
+        <CardDescription className="text-base">
+          Describe a scenario and let AI create the perfect meme
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="space-y-3">
