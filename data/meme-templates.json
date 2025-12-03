@@ -1,0 +1,15 @@
+{
+  "note": "Live templates are fetched from Imgflip API at GET /api/templates",
+  "fallback_ids": [
+    "61579",
+    "102899",
+    "3427927",
+    "101470",
+    "363854",
+    "89352591",
+    "178591752",
+    "119139145",
+    "124055727",
+    "1676487"
+  ]
+}

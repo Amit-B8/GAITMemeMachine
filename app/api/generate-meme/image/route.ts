@@ -209,14 +209,16 @@ Return JSON: { "topText": "", "bottomText": "" }
         { role: "system", content: systemPrompt },
         { role: "user", content: requestPrompt },
       ],
-      temperature: 0.9,
+      // Lower temperature for more focused captions
+      temperature: 0.6,
       max_tokens: 200,
       response_format: { type: "json_object" },
     });
 
-    const captions = JSON.parse(
-      response.choices[0]?.message?.content || "{}"
-    );
+    // Debug: log raw caption response
+    console.log("✉️ Image caption raw response:", JSON.stringify(response, null, 2))
+
+    const captions = JSON.parse(response.choices[0]?.message?.content || "{}");
 
     return {
       topText: (captions.topText || "THIS IMAGE").toUpperCase(),
