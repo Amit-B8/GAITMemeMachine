@@ -33,8 +33,9 @@ export async function POST(request: NextRequest) {
 async function generateSpeech(text: string): Promise<Buffer> {
   const result = await openai.audio.speech.create({
     model: "gpt-4o-mini-tts",
-    voice: "alloy",
+    voice: "ash",
     input: text,
+    instructions: "speak in a mystical, comedic tone",
     response_format: "mp3",
   })
 
