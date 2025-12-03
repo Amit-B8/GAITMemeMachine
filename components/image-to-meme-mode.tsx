@@ -37,45 +37,19 @@ interface ImageToMemeModeProps {
   onMemeGenerated: (meme: GeneratedMeme) => void
   isGenerating: boolean
   setIsGenerating: (value: boolean) => void
-  // new: tell parent how to regenerate
-  onSetLastGeneration: (info: { mode: "image"; imageBase64: string } | { mode: "ai" }) => void
 }
 
 export function ImageToMemeMode({
   onMemeGenerated,
   isGenerating,
   setIsGenerating,
-  onSetLastGeneration,
 }: ImageToMemeModeProps) {
-  const [selectedImage, setSelectedImage] = useState<string | null>(null)
+  const [selectedImage, setSelectedImage] = useState<string | null>(null) // preview only
+  const [imageFile, setImageFile] = useState<File | null>(null)          // what we actually send
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false)
   const [isCameraActive, setIsCameraActive] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-
-  // --- Image Compression Helper ---
-  const compressBase64 = async (base64: string): Promise<string> => {
-    return new Promise((resolve) => {
-      const img = typeof window !== "undefined" ? new window.Image() : null
-      if (!img) return resolve(base64) // fallback, no compression on server
-
-      img.src = base64
-
-      img.onload = () => {
-        const canvas = document.createElement("canvas")
-        const MAX = 900
-        const scale = MAX / Math.max(img.width, img.height)
-
-        canvas.width = img.width * scale
-        canvas.height = img.height * scale
-
-        const ctx = canvas.getContext("2d")
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height)
-
-        resolve(canvas.toDataURL("image/jpeg", 0.7))
-      }
-    })
-  }
 
   // Handle Enter key to generate meme
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -96,11 +70,15 @@ export function ImageToMemeMode({
       return
     }
 
+    // Preview
     const reader = new FileReader()
     reader.onload = (event) => {
       setSelectedImage(event.target?.result as string)
     }
     reader.readAsDataURL(file)
+
+    // Store file for API
+    setImageFile(file)
   }
 
   // Open modal and start camera
@@ -129,27 +107,45 @@ export function ImageToMemeMode({
     setIsCameraModalOpen(false)
   }
 
-  // Capture photo
+  // Capture photo from webcam → File + preview
   const capturePhoto = () => {
-    if (videoRef.current) {
-      const canvas = document.createElement("canvas")
-      canvas.width = videoRef.current.videoWidth
-      canvas.height = videoRef.current.videoHeight
-      const ctx = canvas.getContext("2d")
-      ctx?.drawImage(videoRef.current, 0, 0)
-      const dataUrl = canvas.toDataURL("image/jpeg")
-      setSelectedImage(dataUrl)
-    }
+    if (!videoRef.current) return
+
+    const canvas = document.createElement("canvas")
+    canvas.width = videoRef.current.videoWidth
+    canvas.height = videoRef.current.videoHeight
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return
+
+    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height)
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return
+
+        // Create a File object for the API
+        const file = new File([blob], "webcam.jpg", { type: blob.type || "image/jpeg" })
+        setImageFile(file)
+
+        // Create a preview URL
+        const objectUrl = URL.createObjectURL(blob)
+        setSelectedImage(objectUrl)
+      },
+      "image/jpeg",
+      0.9,
+    )
+
     stopCamera()
   }
 
   // Clear selected image
   const handleClearImage = () => {
     setSelectedImage(null)
+    setImageFile(null)
     if (fileInputRef.current) fileInputRef.current.value = ""
   }
 
-  // Generate meme
+  // Generate meme (image mode or fallback AI meme)
   const handleGenerate = async () => {
     if (isGenerating) return
     setIsGenerating(true)
@@ -157,15 +153,12 @@ export function ImageToMemeMode({
     try {
       let meme: GeneratedMeme
 
-      if (selectedImage) {
-        // compress + send base64 of ORIGINAL image (no caption overlay)
-        const compressed = await compressBase64(selectedImage)
-        meme = await generateMemeFromImage(compressed)
-        onSetLastGeneration({ mode: "image", imageBase64: compressed })
+      if (imageFile) {
+        // Always send a File to the original image meme API
+        meme = await generateMemeFromImage(imageFile)
       } else {
         // No image selected — use AI random meme generator
         meme = await generateAIMeme()
-        onSetLastGeneration({ mode: "ai" })
       }
 
       onMemeGenerated(meme)
