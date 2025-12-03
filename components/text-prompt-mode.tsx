@@ -3,7 +3,13 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import { Sparkles, Loader2 } from "lucide-react"
 import { generateMemeFromText } from "@/lib/api/generate-meme"
 import type { GeneratedMeme } from "@/types/meme"
@@ -14,8 +20,20 @@ interface TextPromptModeProps {
   setIsGenerating: (value: boolean) => void
 }
 
-export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating }: TextPromptModeProps) {
+export function TextPromptMode({
+  onMemeGenerated,
+  isGenerating,
+  setIsGenerating,
+}: TextPromptModeProps) {
   const [prompt, setPrompt] = useState("")
+
+  // ENTER TO GENERATE
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault()
+      handleGenerate()
+    }
+  }
 
   const handleGenerate = async () => {
     if (!prompt.trim() || isGenerating) return
@@ -46,24 +64,30 @@ export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating 
           <Sparkles className="h-6 w-6 text-primary" />
           Text Prompt Mode
         </CardTitle>
-        <CardDescription className="text-base">Describe a scenario and let AI create the perfect meme</CardDescription>
+        <CardDescription className="text-base">
+          Describe a scenario and let AI create the perfect meme
+        </CardDescription>
       </CardHeader>
+
       <CardContent className="space-y-6">
         <div className="space-y-3">
           <label htmlFor="prompt" className="text-sm font-medium">
             What's your meme about?
           </label>
+
+          {/* Text Input */}
           <Textarea
             id="prompt"
             placeholder="e.g., my roommate eating my food again"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={handleKeyDown} // ENTER support
             className="min-h-32 text-base resize-none"
             disabled={isGenerating}
           />
         </div>
 
-        {/* Example Prompts */}
+        {/* Example prompts */}
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">Try these examples:</p>
           <div className="flex flex-wrap gap-2">
@@ -82,6 +106,7 @@ export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating 
           </div>
         </div>
 
+        {/* Generate button */}
         <Button
           onClick={handleGenerate}
           disabled={!prompt.trim() || isGenerating}
@@ -101,6 +126,10 @@ export function TextPromptMode({ onMemeGenerated, isGenerating, setIsGenerating 
           )}
         </Button>
       </CardContent>
+      {/* Text Under the button to type enter or click button */}
+      <p className="text-center text-sm text-muted-foreground">
+        Press <strong>Enter</strong> to generate or <strong>Click</strong> the button above!
+      </p>
     </Card>
   )
 }

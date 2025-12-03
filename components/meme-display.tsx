@@ -18,7 +18,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
   const handleReadAloud = async () => {
     setIsPlaying(true)
     try {
-      // TODO: Implement TTS API call
       const response = await fetch("/api/text-to-speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -35,18 +34,44 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
     } catch (error) {
       console.error("TTS failed:", error)
       alert("Text-to-speech failed. Please try again.")
+      setIsPlaying(false)
     } finally {
       setIsPlaying(false)
     }
   }
 
-  const handleDownload = () => {
-    // TODO: Implement download functionality
-    alert("Download functionality coming soon!")
+  const handleDownload = async () => {
+    try {
+      if (!meme.imageUrl) {
+        alert("No image available to download yet.")
+        return
+      }
+
+      // Fetch the image data
+      const response = await fetch(meme.imageUrl)
+      if (!response.ok) {
+        throw new Error("Failed to fetch image")
+      }
+
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+
+      // Create a temporary link and trigger download
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `meme-${Date.now()}.png`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error("Download failed:", error)
+      alert("Failed to download meme. Please try again.")
+    }
   }
 
   const handleShare = () => {
-    // TODO: Implement share functionality
     if (navigator.share) {
       navigator
         .share({
@@ -74,7 +99,12 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
         {/* Meme Preview */}
         <div className="relative aspect-square max-w-lg mx-auto bg-card rounded-lg overflow-hidden border-2 border-border">
           {meme.imageUrl ? (
-            <Image src={meme.imageUrl || "/placeholder.svg"} alt="Generated meme" fill className="object-contain" />
+            <Image
+              src={meme.imageUrl || "/placeholder.svg"}
+              alt="Generated meme"
+              fill
+              className="object-contain"
+            />
           ) : (
             // Placeholder meme display
             <div className="w-full h-full flex flex-col items-center justify-between p-8 bg-muted">
@@ -96,15 +126,32 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
 
         {/* Action Buttons */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Button variant="outline" onClick={handleReadAloud} disabled={isPlaying} className="h-12 bg-transparent">
-            {isPlaying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Volume2 className="mr-2 h-4 w-4" />}
+          <Button
+            variant="outline"
+            onClick={handleReadAloud}
+            disabled={isPlaying}
+            className="h-12 bg-transparent"
+          >
+            {isPlaying ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Volume2 className="mr-2 h-4 w-4" />
+            )}
             Read Aloud
           </Button>
-          <Button variant="outline" onClick={handleDownload} className="h-12 bg-transparent">
+          <Button
+            variant="outline"
+            onClick={handleDownload}
+            className="h-12 bg-transparent"
+          >
             <Download className="mr-2 h-4 w-4" />
             Download
           </Button>
-          <Button variant="outline" onClick={handleShare} className="h-12 bg-transparent">
+          <Button
+            variant="outline"
+            onClick={handleShare}
+            className="h-12 bg-transparent"
+          >
             <Share2 className="mr-2 h-4 w-4" />
             Share
           </Button>
