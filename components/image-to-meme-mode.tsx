@@ -32,16 +32,23 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose: () =
   )
 }
 
+// Context passed up so parent can support Regenerate
+type ImageGenerationContext =
+  | { mode: "image-upload"; imageBase64: string }
+  | { mode: "image-random" }
+
 interface ImageToMemeModeProps {
   onMemeGenerated: (meme: GeneratedMeme) => void
   isGenerating: boolean
   setIsGenerating: (value: boolean) => void
+  onGenerationContext?: (context: ImageGenerationContext) => void
 }
 
 export function ImageToMemeMode({
   onMemeGenerated,
   isGenerating,
   setIsGenerating,
+  onGenerationContext,
 }: ImageToMemeModeProps) {
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   const [imageFile, setImageFile] = useState<File | null>(null)
@@ -53,27 +60,29 @@ export function ImageToMemeMode({
   // --- Image Compression Helper ---
   const compressBase64 = async (base64: string): Promise<string> => {
     return new Promise((resolve) => {
-      const img = typeof window !== "undefined" ? new window.Image() : null;
-      if (!img) return base64; // fallback, no compression on server
+      const img = typeof window !== "undefined" ? new window.Image() : null
+      if (!img) {
+        resolve(base64)
+        return
+      }
 
-      img.src = base64;
+      img.src = base64
 
       img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const MAX = 900;
-        const scale = MAX / Math.max(img.width, img.height);
+        const canvas = document.createElement("canvas")
+        const MAX = 900
+        const scale = MAX / Math.max(img.width, img.height)
 
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
+        canvas.width = img.width * scale
+        canvas.height = img.height * scale
 
-        const ctx = canvas.getContext("2d");
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const ctx = canvas.getContext("2d")
+        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height)
 
-        resolve(canvas.toDataURL("image/jpeg", 0.7));
-      };
-    });
-  };
-
+        resolve(canvas.toDataURL("image/jpeg", 0.7))
+      }
+    })
+  }
 
   // Handle Enter key to generate meme
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -83,28 +92,27 @@ export function ImageToMemeMode({
   }
 
   // Upload from file
-const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-  let file = e.target.files?.[0];
-  if (!file) return;
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let file = e.target.files?.[0]
+    if (!file) return
 
-  // Block HEIC (not supported)
-  const ext = file.name.toLowerCase().split(".").pop();
-  if (ext === "heic" || file.type === "image/heic") {
-    alert("HEIC images are not supported. Please upload JPG or PNG.");
-    return;
+    // Block HEIC (not supported)
+    const ext = file.name.toLowerCase().split(".").pop()
+    if (ext === "heic" || file.type === "image/heic") {
+      alert("HEIC images are not supported. Please upload JPG or PNG.")
+      return
+    }
+
+    // Convert to preview
+    const reader = new FileReader()
+    reader.onload = (event) => {
+      setSelectedImage(event.target?.result as string)
+    }
+    reader.readAsDataURL(file)
+
+    // Save file for now (we will convert to base64 before sending)
+    setImageFile(file)
   }
-
-  // Convert to preview
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    setSelectedImage(event.target?.result as string);
-  };
-  reader.readAsDataURL(file);
-
-  // Save file for now (we will convert to base64 before sending)
-  setImageFile(file);
-};
-
 
   // Open modal and start camera
   const openCameraModal = async () => {
@@ -140,14 +148,9 @@ const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
       canvas.height = videoRef.current.videoHeight
       const ctx = canvas.getContext("2d")
       ctx?.drawImage(videoRef.current, 0, 0)
-      canvas.toBlob((blob) => {
-        if (blob) {
-          const dataUrl = canvas.toDataURL("image/jpeg");
-          setSelectedImage(dataUrl);
-          setImageFile(null); // We send base64 instead of a File now
-        }
-});
-
+      const dataUrl = canvas.toDataURL("image/jpeg")
+      setSelectedImage(dataUrl)
+      setImageFile(null) // We send base64 instead of a File now
     }
     stopCamera()
   }
@@ -165,17 +168,25 @@ const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setIsGenerating(true)
 
     try {
-      let meme: GeneratedMeme;
+      let meme: GeneratedMeme
 
       if (selectedImage) {
         // If user uploaded or took a photo, compress + send base64
-        const compressed = await compressBase64(selectedImage);
-        meme = await generateMemeFromImage(compressed);
+        const compressed = await compressBase64(selectedImage)
+
+        // tell parent this was image-upload, so Regenerate can reuse it
+        onGenerationContext?.({ mode: "image-upload", imageBase64: compressed })
+
+        meme = await generateMemeFromImage(compressed)
       } else {
         // No image selected — use AI random meme generator
-        meme = await generateAIMeme();
+        // tell parent it was random
+        onGenerationContext?.({ mode: "image-random" })
+
+        meme = await generateAIMeme()
       }
-      onMemeGenerated(meme);
+
+      onMemeGenerated(meme)
     } catch (error) {
       console.error("Failed to generate meme:", error)
       alert("Failed to generate meme. Please try again.")
@@ -267,7 +278,6 @@ const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
       <p className="text-center text-sm text-muted-foreground">
         Press <strong>Enter</strong> to generate or <strong>Click</strong> the button above!
       </p>
-
 
       {/* Camera Modal */}
       {isCameraModalOpen && (

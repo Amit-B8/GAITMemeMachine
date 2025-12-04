@@ -18,12 +18,15 @@ interface TextPromptModeProps {
   onMemeGenerated: (meme: GeneratedMeme) => void
   isGenerating: boolean
   setIsGenerating: (value: boolean) => void
+  // NEW: used so parent can support Regenerate
+  onPromptUsed?: (prompt: string) => void
 }
 
 export function TextPromptMode({
   onMemeGenerated,
   isGenerating,
   setIsGenerating,
+  onPromptUsed,
 }: TextPromptModeProps) {
   const [prompt, setPrompt] = useState("")
 
@@ -39,6 +42,10 @@ export function TextPromptMode({
     if (!prompt.trim() || isGenerating) return
 
     setIsGenerating(true)
+
+    // let parent know which prompt was used (for regenerate)
+    onPromptUsed?.(prompt)
+
     try {
       const meme = await generateMemeFromText(prompt)
       onMemeGenerated(meme)
