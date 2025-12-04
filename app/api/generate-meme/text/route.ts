@@ -338,8 +338,8 @@ Return as JSON with exactly ${template.box_count} text field(s):
         { role: "user", content: userPrompt },
       ],
       // Reduce temperature for more focused, on-topic captions
-      temperature: 0.3,
-      max_tokens: 300, // Increased for better context understanding
+      temperature: 0.2,
+      max_tokens: 500, // Increased for better context understanding
       response_format: { type: "json_object" }, // Force JSON response for reliable parsing
     })
 

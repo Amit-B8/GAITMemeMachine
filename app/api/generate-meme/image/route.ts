@@ -176,8 +176,8 @@ Return JSON exactly like: { "topText": "...", "bottomText": "..." }
         { role: "system", content: systemPrompt },
         { role: "user", content: requestPrompt },
       ],
-      temperature: 0.6,
-      max_tokens: 200,
+      temperature: 0.2,
+      max_tokens: 500,
       response_format: { type: "json_object" },
     });
 

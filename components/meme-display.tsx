@@ -10,9 +10,11 @@ import Image from "next/image"
 
 interface MemeDisplayProps {
   meme: GeneratedMeme
+  onRegenerate?: () => void | Promise<void>
+  isRegenerating?: boolean
 }
 
-export function MemeDisplay({ meme }: MemeDisplayProps) {
+export function MemeDisplay({ meme, onRegenerate, isRegenerating }: MemeDisplayProps) {
   const [isPlaying, setIsPlaying] = useState(false)
 
   const handleReadAloud = async () => {
@@ -47,7 +49,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
         return
       }
 
-      // Fetch the image data
       const response = await fetch(meme.imageUrl)
       if (!response.ok) {
         throw new Error("Failed to fetch image")
@@ -56,7 +57,6 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
 
-      // Create a temporary link and trigger download
       const link = document.createElement("a")
       link.href = url
       link.download = `meme-${Date.now()}.png`
@@ -155,8 +155,17 @@ export function MemeDisplay({ meme }: MemeDisplayProps) {
             <Share2 className="mr-2 h-4 w-4" />
             Share
           </Button>
-          <Button variant="outline" className="h-12 bg-transparent">
-            <RefreshCw className="mr-2 h-4 w-4" />
+          <Button
+            variant="outline"
+            className="h-12 bg-transparent"
+            onClick={onRegenerate}
+            disabled={!onRegenerate || isRegenerating}
+          >
+            {isRegenerating ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="mr-2 h-4 w-4" />
+            )}
             Regenerate
           </Button>
         </div>
