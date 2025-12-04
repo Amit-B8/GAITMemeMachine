@@ -57,7 +57,10 @@ export async function POST(request: NextRequest) {
 }
 
 // ------------------- RENDER -------------------
-async function renderMemeImage(originalBase64: string, captions: { topText: string; bottomText: string }) {
+async function renderMemeImage(
+  originalBase64: string,
+  captions: { topText: string; bottomText: string }
+) {
   try {
     const cleanBase64 = originalBase64.replace(/^data:image\/\w+;base64,/, "");
     const buffer = Buffer.from(cleanBase64, "base64");
@@ -67,11 +70,36 @@ async function renderMemeImage(originalBase64: string, captions: { topText: stri
     const width = metadata.width || 800;
     const height = metadata.height || 800;
 
-    // Text sizing
+    // Text settings
+    const maxWidth = width * 0.9; // 90% of image width
     const fontSize = Math.max(18, Math.floor(height * 0.08));
     const strokeWidth = Math.max(4, Math.floor(fontSize * 0.12));
+    const lineHeight = fontSize * 1.2;
 
-    // SVG overlay
+    // Helper to wrap text into multiple lines
+    const wrapText = (text: string, maxChars: number) => {
+      const words = text.split(" ");
+      const lines: string[] = [];
+      let currentLine = "";
+
+      words.forEach((word) => {
+        if ((currentLine + " " + word).trim().length <= maxChars) {
+          currentLine = (currentLine + " " + word).trim();
+        } else {
+          if (currentLine) lines.push(currentLine);
+          currentLine = word;
+        }
+      });
+      if (currentLine) lines.push(currentLine);
+      return lines;
+    };
+
+    // Estimate characters per line based on width
+    const approxCharsPerLine = Math.floor(maxWidth / (fontSize * 0.6));
+    const topLines = wrapText(captions.topText.toUpperCase(), approxCharsPerLine);
+    const bottomLines = wrapText(captions.bottomText.toUpperCase(), approxCharsPerLine);
+
+    // Build SVG with multiple lines
     const svg = `
       <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -97,8 +125,8 @@ async function renderMemeImage(originalBase64: string, captions: { topText: stri
           }
         </style>
 
-        <text x="${width/2}" y="${Math.floor(height*0.12)}" class="memeText">${escapeXml(captions.topText)}</text>
-        <text x="${width/2}" y="${Math.floor(height*0.88)}" class="memeText">${escapeXml(captions.bottomText)}</text>
+        ${topLines.map((line, i) => `<text x="${width/2}" y="${Math.floor(height*0.05 + i*lineHeight)}" class="memeText">${escapeXml(line)}</text>`).join("\n")}
+        ${bottomLines.map((line, i) => `<text x="${width/2}" y="${Math.floor(height*0.88 + i*lineHeight)}" class="memeText">${escapeXml(line)}</text>`).join("\n")}
       </svg>
     `;
 
@@ -112,6 +140,7 @@ async function renderMemeImage(originalBase64: string, captions: { topText: stri
     return "";
   }
 }
+
 
 // Escape SVG text
 function escapeXml(unsafe: string) {
