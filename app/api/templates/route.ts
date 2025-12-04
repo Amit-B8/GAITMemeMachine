@@ -6,6 +6,39 @@ let cacheTimestamp = 0
 const CACHE_DURATION = 24 * 60 * 60 * 1000 // 24 hours in milliseconds
 
 /**
+ * Pre-load templates on server startup
+ * This ensures templates are available immediately without waiting for first API call
+ */
+async function preloadTemplates() {
+  try {
+    console.log("🚀 Pre-loading templates on server startup...")
+    const response = await fetch("https://api.imgflip.com/get_memes")
+    if (!response.ok) throw new Error(`Imgflip returned ${response.status}`)
+    
+    const data = await response.json()
+    if (!data.success || !data.data?.memes) throw new Error("Invalid Imgflip response")
+    
+    templateCache = data.data.memes.map((meme: any) => ({
+      id: meme.id,
+      imgflip_id: meme.id,
+      name: meme.name,
+      url: meme.url,
+      width: meme.width,
+      height: meme.height,
+      box_count: meme.box_count,
+    }))
+    
+    cacheTimestamp = Date.now()
+    console.log(`✅ Pre-loaded ${templateCache.length} templates`)
+  } catch (err) {
+    console.warn("⚠️ Failed to pre-load templates on startup:", err)
+  }
+}
+
+// Trigger pre-load on module import
+preloadTemplates()
+
+/**
  * GET /api/templates
  * 
  * Fetches meme templates from Imgflip API and caches them locally.
