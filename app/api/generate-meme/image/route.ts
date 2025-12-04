@@ -56,8 +56,85 @@ export async function POST(request: NextRequest) {
   }
 }
 
+<<<<<<< HEAD
 // ------------------- RENDER -------------------
 async function renderMemeImage(originalBase64: string, captions: { topText: string; bottomText: string }) {
+=======
+/** Template Agent (placeholder) */
+async function selectMemeTemplate(prompt: string): Promise<string> {
+  return "Generic Meme";
+}
+
+/** Caption Agent */
+async function generateCaptions(
+  prompt: string,
+  template: string,
+  imageAnalysis?: { description: string; emotions: string[]; objects: string[] }
+): Promise<{ topText: string; bottomText: string }> {
+  if (!process.env.OPENAI_API_KEY) {
+    return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
+  }
+
+  try {
+    const systemPrompt = `You create funny, punchy meme captions...`;
+
+    const context = imageAnalysis
+      ? `
+Image:
+- Description: ${imageAnalysis.description}
+- Emotions: ${imageAnalysis.emotions.join(", ")}
+- Objects: ${imageAnalysis.objects.join(", ")}
+`
+      : "";
+
+    const requestPrompt = `
+Caption this meme:
+${prompt}
+${context}
+Template: ${template}
+Return JSON: { "topText": "", "bottomText": "" }
+`;
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: requestPrompt },
+      ],
+      // Lower temperature for more focused captions
+      temperature: 0.3,
+      max_tokens: 300,
+      response_format: { type: "json_object" },
+    });
+
+    // Debug: log raw caption response
+    console.log("✉️ Image caption raw response:", JSON.stringify(response, null, 2))
+
+    const captions = JSON.parse(response.choices[0]?.message?.content || "{}");
+
+    return {
+      topText: (captions.topText || "THIS IMAGE").toUpperCase(),
+      bottomText: (captions.bottomText || "MADE ME LAUGH").toUpperCase(),
+    };
+  } catch (err) {
+    console.error("❌ Caption Agent error:", err);
+    return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
+  }
+}
+
+import sharp from "sharp";
+import fs from "fs";
+import path from "path";
+
+// Load and encode Impact font as base64 once
+const impactFontPath = path.join(process.cwd(), "public", "Impact.ttf");
+const impactFontBase64 = fs.readFileSync(impactFontPath).toString("base64");
+
+async function renderMemeImage(
+  originalBase64: string,
+  captions: { topText: string; bottomText: string }
+): Promise<string> {
+>>>>>>> 355c715b16ce8ac31a65178f3960b2dc7565ad11
   try {
     const cleanBase64 = originalBase64.replace(/^data:image\/\w+;base64,/, "");
     const buffer = Buffer.from(cleanBase64, "base64");
@@ -88,9 +165,14 @@ async function renderMemeImage(originalBase64: string, captions: { topText: stri
             font-family: ${impactFontBase64 ? "'ImpactCustom', Impact, Arial, sans-serif" : "Impact, Arial, sans-serif"};
             fill: white;
             stroke: black;
+<<<<<<< HEAD
             stroke-width: ${strokeWidth}px;
             font-size: ${fontSize}px;
             font-weight: 700;
+=======
+            stroke-width: 6px;
+            font-size: ${Math.floor(height * 0.08)}px;
+>>>>>>> 355c715b16ce8ac31a65178f3960b2dc7565ad11
             text-anchor: middle;
             dominant-baseline: middle;
             paint-order: stroke;
