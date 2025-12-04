@@ -210,8 +210,8 @@ Return JSON: { "topText": "", "bottomText": "" }
         { role: "user", content: requestPrompt },
       ],
       // Lower temperature for more focused captions
-      temperature: 0.6,
-      max_tokens: 200,
+      temperature: 0.3,
+      max_tokens: 300,
       response_format: { type: "json_object" },
     });
 
@@ -270,7 +270,7 @@ async function renderMemeImage(
             font-family: 'ImpactCustom';
             fill: white;
             stroke: black;
-            stroke-width: 8px;
+            stroke-width: 6px;
             font-size: ${Math.floor(height * 0.08)}px;
             text-anchor: middle;
             dominant-baseline: middle;
