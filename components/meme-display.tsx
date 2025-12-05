@@ -120,17 +120,44 @@ export function MemeDisplay({ meme, onRegenerate, isRegenerating }: MemeDisplayP
     }
   }
 
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator
-        .share({
+  const handleShare = async () => {
+    try {
+      if (!meme.imageUrl) {
+        alert("No image available to share yet.")
+        return
+      }
+
+      const response = await fetch(meme.imageUrl)
+      if (!response.ok) {
+        throw new Error("Failed to fetch image for sharing")
+      }
+
+      const blob = await response.blob()
+      const file = new File(
+        [blob],
+        `meme-${Date.now()}.png`,
+        { type: blob.type || "image/png" },
+      )
+
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: "Check out this meme!",
+          text: captionLines.join(" - "),
+        })
+      } else if (navigator.share) {
+        // Fallback: share without file if file-sharing isn't supported
+        await navigator.share({
           title: "Check out this meme!",
           text: captionLines.join(" - "),
           url: window.location.href,
         })
-        .catch(console.error)
-    } else {
-      alert("Share functionality coming soon!")
+      } else {
+        alert("Sharing files is not supported on this device/browser.")
+      }
+    } catch (error) {
+      console.error("Share failed:", error)
+      alert("Failed to share meme. Please try again.")
     }
   }
 
