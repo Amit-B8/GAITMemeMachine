@@ -1,87 +1,11 @@
 import { type NextRequest, NextResponse } from "next/server"
 // Template profile persistence disabled — using only transient agent-generated profiles
 import OpenAI from "openai"
-import sharp from "sharp"
-import { createCanvas } from "@napi-rs/canvas"
-import fetch from "node-fetch"
 
 // Initialize OpenAI client
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 })
-
-/**
- * Download and annotate template image with box indices
- * Returns base64 encoded image with text0, text1, etc. labels on each position
- */
-async function annotateTemplateImage(templateUrl: string, boxCount: number): Promise<string> {
-  try {
-    console.log(`\n📐 Annotating template image with ${boxCount} text boxes...`)
-    
-    // Fetch the template image
-    const response = await fetch(templateUrl)
-    const buffer = await response.arrayBuffer()
-
-    // Use sharp to get image metadata and create annotated version
-    const image = sharp(Buffer.from(buffer))
-    const metadata = await image.metadata()
-    const width = metadata.width || 800
-    const height = metadata.height || 600
-
-    // Calculate grid positions for box labels
-    const cols = boxCount <= 2 ? 1 : 2
-    const rows = Math.ceil(boxCount / cols)
-    const boxWidth = width / cols
-    const boxHeight = height / rows
-
-    // Create SVG with box index labels overlaid
-    const svgBoxes = Array.from({ length: boxCount })
-      .map((_, i) => {
-        const col = i % cols
-        const row = Math.floor(i / cols)
-        const x = col * boxWidth + boxWidth / 2
-        const y = row * boxHeight + boxHeight / 2
-
-        return `
-          <text x="${x}" y="${y}" 
-            font-size="48" font-weight="bold" 
-            text-anchor="middle" dominant-baseline="middle"
-            fill="white" stroke="black" stroke-width="3"
-            font-family="Arial, sans-serif">
-            text${i}
-          </text>
-        `
-      })
-      .join("")
-
-    // Log box layout
-    console.log(`  Grid layout: ${cols}x${rows} (${boxWidth.toFixed(0)}x${boxHeight.toFixed(0)}px per box)`)
-    for (let i = 0; i < boxCount; i++) {
-      const col = i % cols
-      const row = Math.floor(i / cols)
-      console.log(`  📍 text${i}: Row ${row}, Col ${col}`)
-    }
-
-    const svg = `
-      <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-        ${svgBoxes}
-      </svg>
-    `
-
-    // Composite the SVG onto the image
-    const annotatedBuffer = await image
-      .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
-      .toBuffer()
-
-    // Convert to base64 data URL
-    console.log(`✅ Template image annotated successfully`)
-    return `data:image/png;base64,${annotatedBuffer.toString("base64")}`
-  } catch (err) {
-    console.warn("❌ Failed to annotate template image:", err)
-    // Return original URL if annotation fails
-    return templateUrl
-  }
-}
 
 /**
  * API Route: Generate meme from text prompt
@@ -92,7 +16,6 @@ async function annotateTemplateImage(templateUrl: string, boxCount: number): Pro
  * 3. Image Render Agent - Combine template + captions
  * 4. Nano Banana - Suggest alternative captions
  */
-
 export async function POST(request: NextRequest) {
   try {
     const { prompt } = await request.json()
@@ -289,18 +212,65 @@ async function generateCaptions(
       try {
         const generated = await (async function generateProfile(tpl: any) {
           try {
-            const sys = `You are a meme templates expert. Given a meme template name and an image URL, analyze the template layout and produce a machine-readable "profile" describing how captions should be generated for this template. The profile MUST include: a suggested canonical key (short lowercased name), an array of match aliases (short strings that help detect the template by name), a short description explaining the template usage and tone, the box_count (integer), a boxRoles array (CRITICAL: semantic role/meaning of each box, e.g. ["first thing", "second thing", "the result"] for a two-things-coming-together meme), an array of mirrorPairs (pairs of box indexes that should mirror each other) or empty array if none, an examples array with 1-2 examples (each with a short scenario string and captions array, captions should map to text0..textN), suggested max_words_per_box (integer), and optional toneHints (array of strings) and roleHints (array of role suggestions like ["teacher","student"]). Return ONLY valid JSON with these fields: {"key":string, "profile":{...}}`;
+            const sys = `You are a meme templates expert with deep knowledge of meme layouts and text positioning. Given a meme template name and an image URL, you must carefully analyze the VISUAL LAYOUT of text boxes in the image to understand their positions and semantic meanings.
 
-            const user = `Template name: "${tpl.name}"\nPreview image URL: ${tpl.url}\nDimensions: ${tpl.width}x${tpl.height}\nBox count: ${tpl.box_count}\n\nAnalyze the image and the template name, then produce the JSON profile described above. CRITICAL: For boxRoles, describe what each box semantically represents in the meme narrative (e.g., "thing A", "thing B", "combined result" or "setup", "buildup", "punchline"). If you cannot infer exact mirror pairs, return an empty array for mirrorPairs. Use concise aliases for 'match' that would detect this template from its name.`
+CRITICAL: You must analyze the ACTUAL VISUAL POSITIONS of text boxes in the image, not just rely on the template name or box count.
+
+The profile MUST include:
+- key: short lowercased canonical name
+- match: array of aliases to detect this template by name
+- description: explanation of template usage and tone
+- box_count: integer
+- semanticMapping: OBJECT mapping semantic roles to box indices (text0, text1, etc.). This is CRITICAL for proper caption placement. Examples:
+  * For handshake/shared trait memes: {"leftText": "text0", "sharedTrait": "text1", "rightText": "text2"} OR {"leftText": "text1", "sharedTrait": "text0", "rightText": "text2"} (imgflip numbering may vary!)
+  * For top/bottom: {"topText": "text0", "bottomText": "text1"}
+  * For left/right: {"leftText": "text0", "rightText": "text1"}
+  * For center-based: {"centerText": "text0", "surroundingText": "text1"}
+- mirrorPairs: array of pairs of box indexes that should mirror (empty if none)
+- layoutType: string describing the layout pattern (e.g., "topBottom", "leftRight", "handshake", "progression", "sharedTrait", "diagonal")
+- examples: 1-2 examples with scenario and captions mapping to text0..textN
+- max_words_per_box: integer
+- optional: toneHints, roleHints
+
+IMPORTANT: Look at the IMAGE carefully to determine where text boxes are positioned. For templates with shared traits (like handshakes), identify which box is the shared trait and which are the individual texts. The imgflip box numbering (text0, text1, text2) may NOT match the visual order - you must identify the semantic meaning of each box based on its visual position.
+
+Return ONLY valid JSON: {"key":string, "profile":{...}}`;
+
+            const user = `Template name: "${tpl.name}"
+Preview image URL: ${tpl.url}
+Dimensions: ${tpl.width}x${tpl.height}px
+Box count: ${tpl.box_count}
+
+CAREFULLY ANALYZE THE IMAGE:
+1. Identify the visual position of each text box (top, bottom, left, right, center, etc.)
+2. Determine the semantic meaning of each position based on the image content
+3. For templates with shared traits (handshakes, agreements, etc.), identify:
+   - Which box represents the shared trait/connection (usually in the center/overlap area)
+   - Which boxes represent individual entities (usually on left/right or top/bottom)
+4. Map semantic roles to imgflip box indices (text0, text1, text2, etc.) - remember imgflip's numbering may not match visual order!
+5. Identify the layout pattern (handshake, topBottom, leftRight, progression, etc.)
+
+Create the profile with accurate semanticMapping. Use concise aliases for 'match' that detect this template by name.`
 
             const resp = await openai.chat.completions.create({
               model: "gpt-4o",
               messages: [
                 { role: "system", content: sys },
-                { role: "user", content: user },
+                { 
+                  role: "user", 
+                  content: [
+                    { type: "text", text: user },
+                    {
+                      type: "image_url",
+                      image_url: {
+                        url: tpl.url,
+                      },
+                    },
+                  ],
+                },
               ],
               temperature: 0.2,
-              max_tokens: 400,
+              max_tokens: 800, // Increased for more detailed semantic analysis
               response_format: { type: "json_object" },
             })
 
@@ -319,8 +289,13 @@ async function generateCaptions(
             profile.match = profile.match || [tpl.name.toLowerCase()]
             profile.mirrorPairs = profile.mirrorPairs || []
             profile.examples = profile.examples || []
+            profile.semanticMapping = profile.semanticMapping || {}
+            profile.layoutType = profile.layoutType || "unknown"
 
             console.log(`🧾 Generated transient profile for template: ${key}`)
+            if (profile.semanticMapping && Object.keys(profile.semanticMapping).length > 0) {
+              console.log(`   📍 Semantic mapping:`, profile.semanticMapping)
+            }
 
             return profile
           } catch (err) {
@@ -344,16 +319,14 @@ async function generateCaptions(
 
 You are currently working with the "${template.name}" meme template, which has ${template.box_count} text box(es).
 
-CRITICAL: Text boxes in Imgflip are indexed sequentially (text0, text1, text2, etc.) and correspond to visual positions on the image from left-to-right, top-to-bottom. You MUST place captions in the correct box index that matches the visual layout AND the semantic role of that box.
-
 Your job is to create captions that are:
-1. **Semantically Correct**: Understand the ROLE/MEANING of each box (not just its position) and place captions that match that role
-2. **Position-Aware**: Place each caption in the correct box index that matches the visual layout
-3. **Contextually Perfect**: Understand the specific style of the "${template.name}" template and write text that fits its unique humor
-4. **Witty & Humorous**: Use wordplay, irony, or unexpected twists appropriate for this specific meme format
-5. **Relatable**: Capture universal experiences people can instantly connect with
-6. **Concise**: Each text box should be 2-6 words max (vary by position)
-7. **Synergistic**: All text boxes should work TOGETHER to create a cohesive joke based on their semantic roles
+1. **Contextually Perfect**: Understand the specific layout and style of the "${template.name}" template and write text that fits its unique humor
+2. **Witty & Humorous**: Use wordplay, irony, or unexpected twists appropriate for this specific meme format
+3. **Relatable**: Capture universal experiences people can instantly connect with
+4. **Concise**: Each text box should be 2-6 words max (vary by position)
+5. **Synergistic**: All text boxes should work TOGETHER to create a cohesive joke, not independently
+6. **Cultural Awareness**: Reference internet culture, trends, or common experiences
+7. **Tone Flexibility**: Be sarcastic, dark, wholesome, or absurd based on context
 
 IMPORTANT: Return ONLY valid JSON with text0 through text${template.box_count - 1} fields. No explanations, no markdown, just pure JSON.`
 
@@ -363,18 +336,11 @@ Template Details:
 - Name: ${template.name}
 - Number of text boxes: ${template.box_count}
 - Dimensions: ${template.width}x${template.height}px
+- Image preview URL: ${template.url}
 
-IMPORTANT: The image below shows the meme template with text box indices labeled (text0, text1, text2, etc.). 
-Each label indicates where that text box is positioned on the actual meme image.
-Place your captions in the EXACT boxes shown, in the positions where you see the labels.
+IMPORTANT: Look at the template image to understand where each text box is positioned. Pay special attention to templates with shared traits or handshakes - the shared/common element should go in the center/overlap area, while individual elements go in their respective positions.
 
-${
-  matchedProfile && matchedProfile.boxRoles
-    ? `SEMANTIC ROLES OF EACH BOX (critical for correct placement):\n${matchedProfile.boxRoles.map((role: string, i: number) => `  text${i}: ${role}`).join("\n")}\n`
-    : ""
-}
-
-Generate captions where each caption is placed in its labeled box position AND matches the semantic role of that box, to create a cohesive joke.
+Generate captions where each text box flows into the next to create a cohesive joke that matches the "${template.name}" template's style and layout.
 
 Return as JSON with exactly ${template.box_count} text field(s):
 {
@@ -384,9 +350,41 @@ Return as JSON with exactly ${template.box_count} text field(s):
     // If we have a matched profile, inject template-specific guidance and examples
     if (matchedProfile) {
       systemPrompt += `\n\nTemplate-specific guidance: ${matchedProfile.description || ""}`
-      if (matchedProfile.boxRoles && matchedProfile.boxRoles.length > 0) {
-        systemPrompt += `\nSEMANTIC ROLES OF EACH BOX (CRITICAL for correct placement):\n${matchedProfile.boxRoles.map((role: string, i: number) => `  text${i}: ${role}`).join("\n")}`
+      
+      // CRITICAL: Add semantic mapping instructions if available
+      if (matchedProfile.semanticMapping) {
+        const mapping = matchedProfile.semanticMapping
+        const mappingDesc: string[] = []
+        
+        // Build description of what each box should contain
+        for (const [semanticRole, boxIndex] of Object.entries(mapping)) {
+          mappingDesc.push(`- ${boxIndex}: ${semanticRole}`)
+        }
+        
+        systemPrompt += `\n\nCRITICAL TEXT BOX SEMANTIC ROLES (based on visual analysis of template layout):\n${mappingDesc.join("\n")}\n\nYou MUST generate captions that match these semantic roles. For example:\n`
+        
+        // Add specific instructions based on layout type
+        if (matchedProfile.layoutType === "handshake" || matchedProfile.layoutType === "sharedTrait") {
+          const sharedBox = Object.entries(mapping).find(([role]) => role.toLowerCase().includes("shared") || role.toLowerCase().includes("trait") || role.toLowerCase().includes("center"))?.[1]
+          const leftBox = Object.entries(mapping).find(([role]) => role.toLowerCase().includes("left"))?.[1]
+          const rightBox = Object.entries(mapping).find(([role]) => role.toLowerCase().includes("right"))?.[1]
+          
+          if (sharedBox) {
+            systemPrompt += `* The SHARED TRAIT/COMMON GROUND should go in ${sharedBox} - this is what connects the two entities (usually in the center/overlap area)\n`
+          }
+          if (leftBox && rightBox) {
+            systemPrompt += `* The LEFT entity text goes in ${leftBox}\n`
+            systemPrompt += `* The RIGHT entity text goes in ${rightBox}\n`
+          }
+          systemPrompt += `* Example: If scenario is "cats and dogs both love food", generate:\n`
+          if (sharedBox && leftBox && rightBox) {
+            systemPrompt += `  ${leftBox}: "CATS", ${sharedBox}: "LOVING FOOD", ${rightBox}: "DOGS"\n`
+          }
+        }
+        
+        systemPrompt += `\nRemember: Generate captions directly to the box indices (text0, text1, etc.) as specified above. The semantic mapping shows you what CONTENT should go in each box based on its visual position in the template.`
       }
+      
       if (matchedProfile.mirrorPairs && matchedProfile.mirrorPairs.length > 0) {
         systemPrompt += `\nRule: The following text boxes should mirror each other: ${JSON.stringify(
           matchedProfile.mirrorPairs
@@ -417,33 +415,18 @@ Return as JSON with exactly ${template.box_count} text field(s):
     fewShotExamples.push(`Example 4-box (progression):\nScenario: \"Ways to learn programming\"\nResult: {"text0":"READ TUTORIAL","text1":"BUILD SMALL APP","text2":"CONTRIBUTE","text3":"CREATE FRAMEWORK"}`)
     // 2-box classic top/bottom
     fewShotExamples.push(`Example 2-box (classic top/bottom):\nScenario: \"When you forget the password\"\nResult: {"text0":"I'LL REMEMBER","text1":"I DON'T"}`)
+    // 3-box handshake/shared trait example (common pattern)
+    fewShotExamples.push(`Example 3-box (handshake/shared trait):\nScenario: \"Cats and dogs both loving food\"\nResult (if text0=left, text1=shared, text2=right): {"text0":"CATS","text1":"LOVING FOOD","text2":"DOGS"}\nOR (if text0=shared, text1=left, text2=right): {"text0":"LOVING FOOD","text1":"CATS","text2":"DOGS"}\nNote: The shared trait goes in the CENTER/OVERLAP position, individual entities on sides.`)
 
     if (fewShotExamples.length > 0) {
       systemPrompt += `\n\nFew-shot examples to guide JSON format and tone:\n${fewShotExamples.join("\n\n")}`
     }
 
-    // Create annotated template image showing box indices
-    const annotatedImageUrl = await annotateTemplateImage(template.url, template.box_count)
-
     const response = await openai.chat.completions.create({
       model: "gpt-4o", // Using GPT-4o for best quality captions
       messages: [
         { role: "system", content: systemPrompt },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: userPrompt,
-            },
-            {
-              type: "image_url",
-              image_url: {
-                url: annotatedImageUrl,
-              },
-            },
-          ],
-        },
+        { role: "user", content: userPrompt },
       ],
       // Reduce temperature for more focused, on-topic captions
       temperature: 0.2,
@@ -475,14 +458,6 @@ Return as JSON with exactly ${template.box_count} text field(s):
       if (key.startsWith("text")) {
         finalCaptions[key] = (value as string).toUpperCase().trim()
       }
-    }
-
-    // Log the caption assignments with context from the profile
-    console.log(`\n📝 Caption assignments by text box:`)
-    for (let i = 0; i < template.box_count; i++) {
-      const boxRole = matchedProfile && matchedProfile.boxRoles && matchedProfile.boxRoles[i] ? `[${matchedProfile.boxRoles[i]}]` : ""
-      const roleHint = matchedProfile && matchedProfile.roleHints && matchedProfile.roleHints[i] ? `(${matchedProfile.roleHints[i]})` : ""
-      console.log(`  text${i} ${boxRole} ${roleHint}: "${finalCaptions[`text${i}`]}"`)
     }
 
     // Enforce profile rules post-hoc if a profile exists (e.g., mirror pairs)
