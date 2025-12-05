@@ -125,7 +125,7 @@ export function MemeDisplay({ meme, onRegenerate, isRegenerating }: MemeDisplayP
         </div>
 
         {/* Action Buttons */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
           <Button
             variant="outline"
             onClick={handleReadAloud}
