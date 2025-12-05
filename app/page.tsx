@@ -25,7 +25,7 @@ export default function HomePage() {
       <footer className="border-t border-border mt-16 py-8">
         <div className="container mx-auto px-4 text-center text-sm text-muted-foreground">
           <p>Built by Group 18: Amit, Jet, Hana, Rawad, Garrett</p>
-          <p className="mt-2">Powered by GPT-4o, DALL·E, and Nano Banana</p>
+          <p className="mt-2">Powered by GPT-4o, Imgflip</p>
         </div>
       </footer>
     </main>
