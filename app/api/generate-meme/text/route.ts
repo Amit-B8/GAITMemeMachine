@@ -1,11 +1,87 @@
 import { type NextRequest, NextResponse } from "next/server"
 // Template profile persistence disabled — using only transient agent-generated profiles
 import OpenAI from "openai"
+import sharp from "sharp"
+import { createCanvas } from "@napi-rs/canvas"
+import fetch from "node-fetch"
 
 // Initialize OpenAI client
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 })
+
+/**
+ * Download and annotate template image with box indices
+ * Returns base64 encoded image with text0, text1, etc. labels on each position
+ */
+async function annotateTemplateImage(templateUrl: string, boxCount: number): Promise<string> {
+  try {
+    console.log(`\n📐 Annotating template image with ${boxCount} text boxes...`)
+    
+    // Fetch the template image
+    const response = await fetch(templateUrl)
+    const buffer = await response.arrayBuffer()
+
+    // Use sharp to get image metadata and create annotated version
+    const image = sharp(Buffer.from(buffer))
+    const metadata = await image.metadata()
+    const width = metadata.width || 800
+    const height = metadata.height || 600
+
+    // Calculate grid positions for box labels
+    const cols = boxCount <= 2 ? 1 : 2
+    const rows = Math.ceil(boxCount / cols)
+    const boxWidth = width / cols
+    const boxHeight = height / rows
+
+    // Create SVG with box index labels overlaid
+    const svgBoxes = Array.from({ length: boxCount })
+      .map((_, i) => {
+        const col = i % cols
+        const row = Math.floor(i / cols)
+        const x = col * boxWidth + boxWidth / 2
+        const y = row * boxHeight + boxHeight / 2
+
+        return `
+          <text x="${x}" y="${y}" 
+            font-size="48" font-weight="bold" 
+            text-anchor="middle" dominant-baseline="middle"
+            fill="white" stroke="black" stroke-width="3"
+            font-family="Arial, sans-serif">
+            text${i}
+          </text>
+        `
+      })
+      .join("")
+
+    // Log box layout
+    console.log(`  Grid layout: ${cols}x${rows} (${boxWidth.toFixed(0)}x${boxHeight.toFixed(0)}px per box)`)
+    for (let i = 0; i < boxCount; i++) {
+      const col = i % cols
+      const row = Math.floor(i / cols)
+      console.log(`  📍 text${i}: Row ${row}, Col ${col}`)
+    }
+
+    const svg = `
+      <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+        ${svgBoxes}
+      </svg>
+    `
+
+    // Composite the SVG onto the image
+    const annotatedBuffer = await image
+      .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
+      .toBuffer()
+
+    // Convert to base64 data URL
+    console.log(`✅ Template image annotated successfully`)
+    return `data:image/png;base64,${annotatedBuffer.toString("base64")}`
+  } catch (err) {
+    console.warn("❌ Failed to annotate template image:", err)
+    // Return original URL if annotation fails
+    return templateUrl
+  }
+}
 
 /**
  * API Route: Generate meme from text prompt
@@ -16,6 +92,7 @@ const openai = new OpenAI({
  * 3. Image Render Agent - Combine template + captions
  * 4. Nano Banana - Suggest alternative captions
  */
+
 export async function POST(request: NextRequest) {
   try {
     const { prompt } = await request.json()
@@ -212,9 +289,9 @@ async function generateCaptions(
       try {
         const generated = await (async function generateProfile(tpl: any) {
           try {
-            const sys = `You are a meme templates expert. Given a meme template name and an image URL, analyze the template layout and produce a machine-readable "profile" describing how captions should be generated for this template. The profile MUST include: a suggested canonical key (short lowercased name), an array of match aliases (short strings that help detect the template by name), a short description explaining the template usage and tone, the box_count (integer), an array of mirrorPairs (pairs of box indexes that should mirror each other) or empty array if none, an examples array with 1-2 examples (each with a short scenario string and captions array, captions should map to text0..textN), suggested max_words_per_box (integer), and optional toneHints (array of strings) and roleHints (array of role suggestions like ["teacher","student"]). Return ONLY valid JSON with these fields: {"key":string, "profile":{...}}`;
+            const sys = `You are a meme templates expert. Given a meme template name and an image URL, analyze the template layout and produce a machine-readable "profile" describing how captions should be generated for this template. The profile MUST include: a suggested canonical key (short lowercased name), an array of match aliases (short strings that help detect the template by name), a short description explaining the template usage and tone, the box_count (integer), a boxRoles array (CRITICAL: semantic role/meaning of each box, e.g. ["first thing", "second thing", "the result"] for a two-things-coming-together meme), an array of mirrorPairs (pairs of box indexes that should mirror each other) or empty array if none, an examples array with 1-2 examples (each with a short scenario string and captions array, captions should map to text0..textN), suggested max_words_per_box (integer), and optional toneHints (array of strings) and roleHints (array of role suggestions like ["teacher","student"]). Return ONLY valid JSON with these fields: {"key":string, "profile":{...}}`;
 
-            const user = `Template name: "${tpl.name}"\nPreview image URL: ${tpl.url}\nDimensions: ${tpl.width}x${tpl.height}\nBox count: ${tpl.box_count}\n\nAnalyze the image and the template name, then produce the JSON profile described above. If you cannot infer exact mirror pairs, return an empty array for mirrorPairs. Use concise aliases for 'match' that would detect this template from its name.`
+            const user = `Template name: "${tpl.name}"\nPreview image URL: ${tpl.url}\nDimensions: ${tpl.width}x${tpl.height}\nBox count: ${tpl.box_count}\n\nAnalyze the image and the template name, then produce the JSON profile described above. CRITICAL: For boxRoles, describe what each box semantically represents in the meme narrative (e.g., "thing A", "thing B", "combined result" or "setup", "buildup", "punchline"). If you cannot infer exact mirror pairs, return an empty array for mirrorPairs. Use concise aliases for 'match' that would detect this template from its name.`
 
             const resp = await openai.chat.completions.create({
               model: "gpt-4o",
@@ -267,14 +344,16 @@ async function generateCaptions(
 
 You are currently working with the "${template.name}" meme template, which has ${template.box_count} text box(es).
 
+CRITICAL: Text boxes in Imgflip are indexed sequentially (text0, text1, text2, etc.) and correspond to visual positions on the image from left-to-right, top-to-bottom. You MUST place captions in the correct box index that matches the visual layout AND the semantic role of that box.
+
 Your job is to create captions that are:
-1. **Contextually Perfect**: Understand the specific layout and style of the "${template.name}" template and write text that fits its unique humor
-2. **Witty & Humorous**: Use wordplay, irony, or unexpected twists appropriate for this specific meme format
-3. **Relatable**: Capture universal experiences people can instantly connect with
-4. **Concise**: Each text box should be 2-6 words max (vary by position)
-5. **Synergistic**: All text boxes should work TOGETHER to create a cohesive joke, not independently
-6. **Cultural Awareness**: Reference internet culture, trends, or common experiences
-7. **Tone Flexibility**: Be sarcastic, dark, wholesome, or absurd based on context
+1. **Semantically Correct**: Understand the ROLE/MEANING of each box (not just its position) and place captions that match that role
+2. **Position-Aware**: Place each caption in the correct box index that matches the visual layout
+3. **Contextually Perfect**: Understand the specific style of the "${template.name}" template and write text that fits its unique humor
+4. **Witty & Humorous**: Use wordplay, irony, or unexpected twists appropriate for this specific meme format
+5. **Relatable**: Capture universal experiences people can instantly connect with
+6. **Concise**: Each text box should be 2-6 words max (vary by position)
+7. **Synergistic**: All text boxes should work TOGETHER to create a cohesive joke based on their semantic roles
 
 IMPORTANT: Return ONLY valid JSON with text0 through text${template.box_count - 1} fields. No explanations, no markdown, just pure JSON.`
 
@@ -284,9 +363,18 @@ Template Details:
 - Name: ${template.name}
 - Number of text boxes: ${template.box_count}
 - Dimensions: ${template.width}x${template.height}px
-- Image preview: ${template.url}
 
-Generate captions where each text box flows into the next to create a cohesive joke that matches the "${template.name}" template's style and layout.
+IMPORTANT: The image below shows the meme template with text box indices labeled (text0, text1, text2, etc.). 
+Each label indicates where that text box is positioned on the actual meme image.
+Place your captions in the EXACT boxes shown, in the positions where you see the labels.
+
+${
+  matchedProfile && matchedProfile.boxRoles
+    ? `SEMANTIC ROLES OF EACH BOX (critical for correct placement):\n${matchedProfile.boxRoles.map((role: string, i: number) => `  text${i}: ${role}`).join("\n")}\n`
+    : ""
+}
+
+Generate captions where each caption is placed in its labeled box position AND matches the semantic role of that box, to create a cohesive joke.
 
 Return as JSON with exactly ${template.box_count} text field(s):
 {
@@ -296,6 +384,9 @@ Return as JSON with exactly ${template.box_count} text field(s):
     // If we have a matched profile, inject template-specific guidance and examples
     if (matchedProfile) {
       systemPrompt += `\n\nTemplate-specific guidance: ${matchedProfile.description || ""}`
+      if (matchedProfile.boxRoles && matchedProfile.boxRoles.length > 0) {
+        systemPrompt += `\nSEMANTIC ROLES OF EACH BOX (CRITICAL for correct placement):\n${matchedProfile.boxRoles.map((role: string, i: number) => `  text${i}: ${role}`).join("\n")}`
+      }
       if (matchedProfile.mirrorPairs && matchedProfile.mirrorPairs.length > 0) {
         systemPrompt += `\nRule: The following text boxes should mirror each other: ${JSON.stringify(
           matchedProfile.mirrorPairs
@@ -331,11 +422,28 @@ Return as JSON with exactly ${template.box_count} text field(s):
       systemPrompt += `\n\nFew-shot examples to guide JSON format and tone:\n${fewShotExamples.join("\n\n")}`
     }
 
+    // Create annotated template image showing box indices
+    const annotatedImageUrl = await annotateTemplateImage(template.url, template.box_count)
+
     const response = await openai.chat.completions.create({
       model: "gpt-4o", // Using GPT-4o for best quality captions
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: userPrompt,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: annotatedImageUrl,
+              },
+            },
+          ],
+        },
       ],
       // Reduce temperature for more focused, on-topic captions
       temperature: 0.2,
@@ -367,6 +475,14 @@ Return as JSON with exactly ${template.box_count} text field(s):
       if (key.startsWith("text")) {
         finalCaptions[key] = (value as string).toUpperCase().trim()
       }
+    }
+
+    // Log the caption assignments with context from the profile
+    console.log(`\n📝 Caption assignments by text box:`)
+    for (let i = 0; i < template.box_count; i++) {
+      const boxRole = matchedProfile && matchedProfile.boxRoles && matchedProfile.boxRoles[i] ? `[${matchedProfile.boxRoles[i]}]` : ""
+      const roleHint = matchedProfile && matchedProfile.roleHints && matchedProfile.roleHints[i] ? `(${matchedProfile.roleHints[i]})` : ""
+      console.log(`  text${i} ${boxRole} ${roleHint}: "${finalCaptions[`text${i}`]}"`)
     }
 
     // Enforce profile rules post-hoc if a profile exists (e.g., mirror pairs)
