@@ -149,6 +149,14 @@ export function MemeDisplay({ meme, onRegenerate, isRegenerating }: MemeDisplayP
           </Button>
           <Button
             variant="outline"
+            onClick={handleShare}
+            className="h-12 bg-transparent"
+          >
+            <Share2 className="mr-2 h-4 w-4" />
+            Share
+          </Button>
+          <Button
+            variant="outline"
             className="h-12 bg-transparent"
             onClick={onRegenerate}
             disabled={!onRegenerate || isRegenerating}
