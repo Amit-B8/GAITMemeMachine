@@ -2,12 +2,16 @@ import { type NextRequest, NextResponse } from "next/server"
 import OpenAI from "openai"
 
 /**
- * NOTE:
- * - Template profile persistence is disabled.
- * - We generate transient, vision-derived profiles per request when needed.
+ * Text-to-meme route
+ *
+ * Key goals of this version:
+ * 1) Remove any accidental assumptions that templates are sequential.
+ * 2) Strengthen the vision/profile generator prompt for non-sequential layouts
+ *    (handshake/shared-trait, left/right, center-focus).
+ * 3) Ensure caption fallbacks ALWAYS return text0..textN keys.
+ * 4) Keep everything generic — no template-specific hardcoding.
  */
 
-// Initialize OpenAI client
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 })
@@ -25,14 +29,34 @@ type TemplateMeta = {
 
 type CaptionMap = Record<string, string>
 
+type TemplateProfile = {
+  key?: string
+  match?: string[]
+  description?: string
+  box_count?: number
+  layoutType?:
+    | "topBottom"
+    | "leftRight"
+    | "handshake"
+    | "sharedTrait"
+    | "progression"
+    | "multiPanel"
+    | "centerFocus"
+    | "unknown"
+  semanticMapping?: Record<string, string>
+  mirrorPairs?: number[][]
+  max_words_per_box?: number
+  examples?: Array<{ scenario: string; captions: Record<string, string> }>
+  toneHints?: any
+  roleHints?: any
+  roles?: any
+  confidence?: "high" | "medium" | "low"
+  rationale?: string
+  boxRoleCandidates?: Record<string, string[]>
+}
+
 /**
  * API Route: Generate meme from text prompt
- *
- * Agents:
- * 1. Template Selection Agent - Choose appropriate meme template
- * 2. Caption Agent - Generate witty captions
- * 3. Image Render Agent - Combine template + captions
- * 4. Nano Banana - Suggest alternative captions (future)
  */
 export async function POST(request: NextRequest) {
   try {
@@ -44,11 +68,11 @@ export async function POST(request: NextRequest) {
 
     console.log(`\n🎬 Starting meme generation for: "${prompt}"`)
 
-    // Agent 1: Template Selection Agent
+    // Agent 1: Template Selection
     const templateId = await selectMemeTemplate(prompt)
     console.log(`📋 Selected template ID: ${templateId}`)
 
-    // Fetch template metadata for context-aware caption generation
+    // Fetch template metadata
     const templatesResponse = await fetch(`${BASE_URL}/api/templates`)
     const templatesData = await templatesResponse.json()
     const template: TemplateMeta | undefined = templatesData.data?.find(
@@ -61,11 +85,11 @@ export async function POST(request: NextRequest) {
 
     console.log(`📋 Template metadata: ${template.name} (${template.box_count} text boxes)`) // eslint-disable-line no-console
 
-    // Agent 2: Caption Agent
+    // Agent 2: Captions
     const captions = await generateCaptions(prompt, template)
-    console.log(`✏️ Generated captions:`, captions)
+    console.log("✏️ Generated captions:", captions)
 
-    // Agent 3: Image Render Agent
+    // Agent 3: Render
     const imageUrl = await renderMemeImage(templateId, captions, template.box_count)
 
     const meme = {
@@ -79,7 +103,7 @@ export async function POST(request: NextRequest) {
       analysis: `Generated ${template.box_count}-box meme using "${template.name}" template based on: "${prompt}"`,
     }
 
-    console.log(`✅ Meme generation complete\n`)
+    console.log("✅ Meme generation complete\n")
     return NextResponse.json({ meme })
   } catch (error) {
     console.error("Error in text-to-meme generation:", error)
@@ -89,8 +113,6 @@ export async function POST(request: NextRequest) {
 
 /**
  * Template Selection Agent
- *
- * Analyzes user prompt and selects the best meme template.
  */
 async function selectMemeTemplate(prompt: string): Promise<string> {
   try {
@@ -110,7 +132,6 @@ async function selectMemeTemplate(prompt: string): Promise<string> {
 
     const templates: TemplateMeta[] = templatesData.data
 
-    // No OpenAI key: random template
     if (!process.env.OPENAI_API_KEY) {
       console.warn("OPENAI_API_KEY not set, using random template")
       return templates[Math.floor(Math.random() * templates.length)].imgflip_id
@@ -174,17 +195,17 @@ Return ONLY the template ID number.`
 /**
  * Vision/Profile Generator (Transient)
  *
- * Creates a layout profile with semanticMapping derived from the actual image.
- * Hardened for handshake/shared-trait templates where Imgflip numbering is non-intuitive.
+ * This is the critical fix for non-sequential templates.
+ * It forces layout classification and placement by visual anchoring.
  */
-async function generateProfile(tpl: TemplateMeta): Promise<any | null> {
+async function generateProfile(template: TemplateMeta): Promise<TemplateProfile | null> {
   if (!process.env.OPENAI_API_KEY) return null
 
   try {
     const sys = `
-You are a meme template layout analyst. Your job is to look at an Imgflip meme template image and produce a layout profile that enables perfect caption placement.
+You are a meme template layout analyst. Your job is to look at an Imgflip meme template image and produce a layout profile that enables correct caption placement.
 
-You MUST infer the semantic meaning of each text box by its visual position and the image’s storytelling logic, not by the Imgflip numbering order.
+You MUST infer the semantic meaning of each text box by its visual position and the image’s storytelling logic, NOT by Imgflip's numbering order.
 
 Return ONLY valid JSON in this exact top-level shape:
 
@@ -203,49 +224,57 @@ Return ONLY valid JSON in this exact top-level shape:
       { "scenario": "<short scenario>", "captions": {"text0": "...", "text1": "..."} }
     ],
     "confidence": "<high|medium|low>",
-    "rationale": "<1–3 lines explaining why each role maps to that box>",
+    "rationale": "<1–3 lines explaining role-to-box decisions>",
     "boxRoleCandidates": { "<role>": ["textX", "textY"] }
   }
 }
 
 CRITICAL RULES:
-1. You must analyze the IMAGE, not just the name.
-2. Semantic roles must reflect VISUAL position, not Imgflip numbering.
-3. Prefer universal roles like leftEntity, rightEntity, sharedTrait.
+1) You must analyze the IMAGE. Do not guess purely from the name.
+2) Your semanticMapping must reflect VISUAL story order.
+3) Prefer universal roles over vague labels.
 
-HANDSHAKE/SHARED-TRAIT DETECTION:
-If you see two agents facing each other with a central overlap/connection (hands, agreement, shared enemy, shared desire), treat this as layoutType="handshake" or "sharedTrait".
+MANDATORY ANALYSIS STEPS:
+A) Identify macro layout:
+- topBottom
+- leftRight
+- handshake/sharedTrait
+- progression/multiPanel
+- centerFocus
 
-For handshake/sharedTrait templates, your semantic roles MUST include:
+B) Handshake/sharedTrait detection:
+If the image shows two agents/objects with a CENTRAL connection/overlap (hands, agreement, shared pain, mutual enemy), set layoutType="handshake" or "sharedTrait".
+
+For handshake/sharedTrait, your roles MUST include:
 - leftEntity
 - rightEntity
 - sharedTrait
 
-VISUAL ANCHORING:
-- sharedTrait MUST map to the center/overlap area.
-- leftEntity MUST map near the left-side character/object.
-- rightEntity MUST map near the right-side character/object.
+C) Visual anchoring:
+- sharedTrait belongs to the CENTRAL overlap/connection area.
+- leftEntity belongs near the LEFT character/object.
+- rightEntity belongs near the RIGHT character/object.
 
-IGNORE Imgflip box numbering when deciding semantics. If unsure of numbering, include boxRoleCandidates for these roles.
+D) Imgflip numbering ambiguity:
+If you suspect numbering is non-intuitive, include boxRoleCandidates for handshake roles.
 
 Return ONLY valid JSON. No markdown. No commentary.
 `
 
-    const user = `Template name: "${tpl.name}"
-Preview image URL: ${tpl.url}
-Dimensions: ${tpl.width}x${tpl.height}px
-Box count: ${tpl.box_count}
+    const user = `Template name: "${template.name}"
+Preview image URL: ${template.url}
+Dimensions: ${template.width}x${template.height}px
+Box count: ${template.box_count}
 
 CAREFULLY ANALYZE THE IMAGE:
-1. Identify the visual position of each text box (top, bottom, left, right, center, etc.)
-2. Determine the semantic meaning of each position based on the image content
-3. For templates with shared traits/handshakes, identify:
-   - Which box represents the shared trait/connection (usually central overlap)
-   - Which boxes represent individual entities (left/right)
-4. Map semantic roles to imgflip indices (text0, text1, text2, etc.) even if numbering is counterintuitive
-5. Identify the layoutType
-
-Create the profile with accurate semanticMapping and helpful aliases in match.`
+1. Identify where each box visually sits (top, bottom, left, right, center, panel order).
+2. Determine what each position MEANS in the visual story.
+3. If it is a shared trait/handshake format:
+   - Identify the CENTER overlap role.
+   - Identify LEFT and RIGHT entity roles.
+4. Map those roles to Imgflip indices text0..textN.
+5. Provide 1 short example matching your mapping.
+`
 
     const resp = await openai.chat.completions.create({
       model: "gpt-4o",
@@ -255,12 +284,12 @@ Create the profile with accurate semanticMapping and helpful aliases in match.`
           role: "user",
           content: [
             { type: "text", text: user },
-            { type: "image_url", image_url: { url: tpl.url } },
+            { type: "image_url", image_url: { url: template.url } },
           ],
         },
       ],
       temperature: 0.2,
-      max_tokens: 800,
+      max_tokens: 900,
       response_format: { type: "json_object" },
     })
 
@@ -269,22 +298,22 @@ Create the profile with accurate semanticMapping and helpful aliases in match.`
     const content = resp.choices[0]?.message?.content
     if (!content) throw new Error("No content from profile generator")
 
-    const parsed = typeof content === "string" ? JSON.parse(content) : content
+    const parsed = JSON.parse(content)
 
     const key =
       parsed.key ||
-      (parsed.profile && parsed.profile.key) ||
-      (tpl.name || "")
+      parsed.profile?.key ||
+      (template.name || "")
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/(^-|-$)/g, "")
 
-    const profile = parsed.profile || parsed
+    const profile: TemplateProfile = parsed.profile || parsed
 
-    // Minimal normalization
+    // Normalize minimal shape
     profile.key = profile.key || key
-    profile.box_count = profile.box_count || tpl.box_count || 2
-    profile.match = profile.match || [(tpl.name || "").toLowerCase()]
+    profile.box_count = profile.box_count || template.box_count || 2
+    profile.match = profile.match || [(template.name || "").toLowerCase()]
     profile.mirrorPairs = profile.mirrorPairs || []
     profile.examples = profile.examples || []
     profile.semanticMapping = profile.semanticMapping || {}
@@ -307,63 +336,95 @@ Create the profile with accurate semanticMapping and helpful aliases in match.`
 }
 
 /**
- * Caption Agent
+ * Ensures the profile contains the minimal handshake/sharedTrait roles
+ * when the layoutType indicates such a pattern.
+ *
+ * This is NOT template hardcoding — it's a generic structural validation.
  */
-async function generateCaptions(
-  prompt: string,
-  template: TemplateMeta
-): Promise<CaptionMap> {
-  // No OpenAI key: simple fallback captions with correct keys
+function normalizeSemanticMapping(profile: TemplateProfile | null, template: TemplateMeta): TemplateProfile | null {
+  if (!profile) return null
+
+  const mapping = profile.semanticMapping || {}
+  const lt = profile.layoutType
+
+  // Only validate/repair for handshake/sharedTrait patterns
+  if (lt === "handshake" || lt === "sharedTrait") {
+    const hasLeft = !!mapping.leftEntity || !!mapping.leftText
+    const hasRight = !!mapping.rightEntity || !!mapping.rightText
+    const hasShared = !!mapping.sharedTrait || !!mapping.centerText || !!mapping.sharedText
+
+    // If the vision model forgot these roles entirely, keep mapping as-is,
+    // but downgrade confidence rather than inventing a hardcoded map.
+    if (!hasLeft || !hasRight || !hasShared) {
+      profile.confidence = "low"
+    }
+  }
+
+  profile.semanticMapping = mapping
+  return profile
+}
+
+/**
+ * Caption Agent
+ *
+ * IMPORTANT FIXES:
+ * - Always returns text0..textN
+ * - Stronger semantic enforcement when profile exists
+ * - Removes ambiguous handshake few-shot that suggested multiple index orders
+ */
+async function generateCaptions(prompt: string, template: TemplateMeta): Promise<CaptionMap> {
+  const boxCount = Math.max(1, template.box_count || 1)
+
+  // No API key fallback
   if (!process.env.OPENAI_API_KEY) {
     console.warn("OPENAI_API_KEY not set, using fallback captions")
     const fallback: CaptionMap = {}
-    for (let i = 0; i < (template.box_count || 1); i++) {
+    for (let i = 0; i < boxCount; i++) {
       fallback[`text${i}`] = i === 0 ? "WHEN YOU" : prompt.toUpperCase()
     }
     return fallback
   }
 
   try {
-    // Persistence disabled — local in-memory map (empty for now)
-    const templateProfiles: Record<string, any> = {}
+    // Persistence disabled (empty map for future expansion)
+    const templateProfiles: Record<string, TemplateProfile> = {}
 
     const templateNameLower = (template.name || "").toLowerCase()
-    let matchedProfile: any = null
+    let matchedProfile: TemplateProfile | null = null
 
+    // If you later add transient presets in memory, this will detect them
     for (const key of Object.keys(templateProfiles)) {
       const profile = templateProfiles[key]
-      const matches = (profile.match || []).some((m: string) => templateNameLower.includes(m))
+      const matches = (profile.match || []).some((m) => templateNameLower.includes(m))
       if (matches || templateNameLower.includes(key)) {
         matchedProfile = profile
         break
       }
     }
 
-    // Generate transient profile if none matched
+    // Generate vision-derived profile if none
     if (!matchedProfile) {
-      const generated = await generateProfile(template)
-      if (generated) matchedProfile = generated
+      matchedProfile = await generateProfile(template)
     }
 
-    const boxCount = Math.max(1, template.box_count || 1)
+    matchedProfile = normalizeSemanticMapping(matchedProfile, template)
+
     const textFields = Array.from({ length: boxCount }, (_, i) =>
       `"text${i}": "caption for box ${i + 1}"`
     ).join(", ")
 
-    let systemPrompt = `You are an expert meme caption generator with deep knowledge of internet culture, humor styles, and viral meme formats.
+    let systemPrompt = `You are an expert meme caption generator.
 
-You are currently working with the "${template.name}" meme template, which has ${boxCount} text box(es).
+You are working with the "${template.name}" meme template, which has ${boxCount} text box(es).
 
 Your job is to create captions that are:
-1. Contextually perfect for this template
-2. Witty & humorous
-3. Relatable
-4. Concise (most boxes 2–6 words)
-5. Synergistic across boxes
-6. Culturally aware
-7. Tone-flexible
+1) Contextually correct for this specific template
+2) Witty & humorous
+3) Relatable
+4) Concise
+5) Cohesive across boxes
 
-IMPORTANT: Return ONLY valid JSON with text0 through text${boxCount - 1} fields. No explanations, no markdown.`
+IMPORTANT: Return ONLY valid JSON with text0 through text${boxCount - 1}. No explanations.`
 
     let userPrompt = `Create captions for the "${template.name}" meme template (${boxCount} text boxes) for this scenario: "${prompt}"
 
@@ -373,62 +434,44 @@ Template Details:
 - Dimensions: ${template.width}x${template.height}px
 - Image preview URL: ${template.url}
 
-IMPORTANT: Look at the template image to understand where each text box is positioned. Pay special attention to shared trait/handshake templates.
-
-Generate captions where each text box flows into the next to create a cohesive joke that matches the template's style and layout.
-
-Return as JSON with exactly ${boxCount} text field(s):
+Return as JSON with exactly ${boxCount} fields:
 {
   ${textFields}
 }`
 
-    // Inject profile guidance
+    // Inject profile guidance if available
     if (matchedProfile) {
       systemPrompt += `\n\nTemplate-specific guidance: ${matchedProfile.description || ""}`
 
-      if (matchedProfile.semanticMapping) {
-        const mapping = matchedProfile.semanticMapping
+      const mapping = matchedProfile.semanticMapping || {}
+
+      if (Object.keys(mapping).length > 0) {
         const mappingDesc: string[] = []
-        for (const [semanticRole, boxIndex] of Object.entries(mapping)) {
-          mappingDesc.push(`- ${boxIndex}: ${semanticRole}`)
+        for (const [role, box] of Object.entries(mapping)) {
+          mappingDesc.push(`- ${box}: ${role}`)
         }
 
-        systemPrompt += `\n\nCRITICAL TEXT BOX SEMANTIC ROLES (based on visual analysis):\n${mappingDesc.join(
+        systemPrompt += `\n\nCRITICAL SEMANTIC ROLES (based on visual layout):\n${mappingDesc.join(
           "\n"
-        )}\n\nYou MUST generate captions that match these semantic roles.`
+        )}\n\nYou MUST fill each referenced text index with content that matches its role.`
 
-        // Extra hardening for handshake/shared-trait
         if (matchedProfile.layoutType === "handshake" || matchedProfile.layoutType === "sharedTrait") {
-          systemPrompt += `\n\nHandshake rule: The sharedTrait box is the MOST IMPORTANT. The meme fails if sharedTrait is not placed in the center/overlap role. Keep left/right entity labels short (1–3 words) and make sharedTrait a concise noun phrase (2–5 words).`
-        }
-
-        // Add a compact example when we can infer left/shared/right
-        const sharedBox = Object.entries(mapping).find(([role]) => {
-          const r = role.toLowerCase()
-          return r.includes("shared") || r.includes("trait") || r.includes("center")
-        })?.[1]
-        const leftBox = Object.entries(mapping).find(([role]) => role.toLowerCase().includes("left"))?.[1]
-        const rightBox = Object.entries(mapping).find(([role]) => role.toLowerCase().includes("right"))?.[1]
-
-        if (sharedBox && leftBox && rightBox) {
-          systemPrompt += `\n\nExample pattern (left/shared/right): ${leftBox}: "CATS", ${sharedBox}: "LOVING FOOD", ${rightBox}: "DOGS"`
+          systemPrompt += `\n\nHandshake/SharedTrait rule: The sharedTrait belongs in the CENTER/OVERLAP role. The meme fails if sharedTrait is not the central connection. Keep left/right entity labels short (1–3 words) and make sharedTrait a concise noun phrase (2–6 words).`
         }
       }
 
       if (matchedProfile.mirrorPairs && matchedProfile.mirrorPairs.length > 0) {
-        systemPrompt += `\nRule: The following text boxes should mirror each other: ${JSON.stringify(
-          matchedProfile.mirrorPairs
-        )}`
+        systemPrompt += `\nMirror rule: ${JSON.stringify(matchedProfile.mirrorPairs)}`
+      }
+
+      if (matchedProfile.toneHints) {
+        systemPrompt += `\nTone hints: ${JSON.stringify(matchedProfile.toneHints)}`
       }
 
       if (matchedProfile.roleHints) {
         systemPrompt += `\nRole hints: ${JSON.stringify(matchedProfile.roleHints)}`
       } else if (matchedProfile.roles) {
         systemPrompt += `\nRole hints: ${JSON.stringify(matchedProfile.roles)}`
-      }
-
-      if (matchedProfile.toneHints) {
-        systemPrompt += `\nTone hints: ${JSON.stringify(matchedProfile.toneHints)}`
       }
 
       if (matchedProfile.examples && matchedProfile.examples.length > 0) {
@@ -438,11 +481,10 @@ Return as JSON with exactly ${boxCount} text field(s):
       }
     }
 
-    // A few compact few-shots for structure
-    systemPrompt += `\n\nFew-shot examples:\n` +
-      `Example 2-box: {"text0":"I'LL REMEMBER","text1":"I DON'T"}\n` +
-      `Example 4-box plan: {"text0":"MAKE A GOAL","text1":"WRITE A PLAN","text2":"FORGET PLAN","text3":"FORGET PLAN"}\n` +
-      `Example 3-box handshake note: The shared trait goes in the CENTER/OVERLAP box even if it is text0.`
+    // Few-shot examples (NO ambiguous handshake index order)
+    systemPrompt += `\n\nFormat examples:\n` +
+      `2-box: {"text0":"I'LL REMEMBER","text1":"I DON'T"}\n` +
+      `4-box plan: {"text0":"MAKE A GOAL","text1":"WRITE A PLAN","text2":"FORGET PLAN","text3":"FORGET PLAN"}`
 
     const response = await openai.chat.completions.create({
       model: "gpt-4o",
@@ -462,7 +504,7 @@ Return as JSON with exactly ${boxCount} text field(s):
 
     const captions = JSON.parse(content) as CaptionMap
 
-    // Validate required fields
+    // Validate required indices
     for (let i = 0; i < boxCount; i++) {
       if (!captions[`text${i}`]) {
         throw new Error(`Missing text${i} in caption response`)
@@ -477,7 +519,7 @@ Return as JSON with exactly ${boxCount} text field(s):
       }
     }
 
-    // Enforce mirror pairs
+    // Mirror pairs enforcement
     if (matchedProfile?.mirrorPairs) {
       for (const pair of matchedProfile.mirrorPairs) {
         const [a, b] = pair
@@ -489,7 +531,7 @@ Return as JSON with exactly ${boxCount} text field(s):
       }
     }
 
-    // Enforce max words per box
+    // Max words enforcement
     const defaultMax = 6
     const maxWords = matchedProfile?.max_words_per_box || defaultMax
 
@@ -498,8 +540,9 @@ Return as JSON with exactly ${boxCount} text field(s):
       let words = (val || "").split(/\s+/).filter(Boolean)
       if (words.length > maxWords) {
         words = words.slice(0, maxWords)
-        finalCaptions[key] = words.join(" ").toUpperCase().trim()
+        finalCaptions[key] = words.join(" ")
       }
+      finalCaptions[key] = (finalCaptions[key] || "").toUpperCase().trim()
 
       // Trim trailing punctuation
       try {
@@ -517,8 +560,7 @@ Return as JSON with exactly ${boxCount} text field(s):
   } catch (error) {
     console.error("Error generating captions:", error)
 
-    // Safe fallback with correct keys
-    const boxCount = Math.max(1, template.box_count || 1)
+    // FIXED fallback: always text0..textN
     const fallback: CaptionMap = {}
     for (let i = 0; i < boxCount; i++) {
       fallback[`text${i}`] = i === 0 ? "WHEN YOU" : prompt.toUpperCase()
@@ -539,16 +581,14 @@ async function renderMemeImage(
     const imgflipUsername = process.env.IMGFLIP_USERNAME
     const imgflipPassword = process.env.IMGFLIP_PASSWORD
 
-    // Fetch template info for preview/backup URL
+    // Fetch template info for preview fallback
     const templatesResponse = await fetch(`${BASE_URL}/api/templates`)
     const templatesData = await templatesResponse.json()
     const template: TemplateMeta | undefined = templatesData.data?.find(
       (t: any) => t.imgflip_id === templateId
     )
 
-    if (!template) {
-      throw new Error(`Template ${templateId} not found`)
-    }
+    if (!template) throw new Error(`Template ${templateId} not found`)
 
     if (imgflipUsername && imgflipPassword) {
       console.log("🎨 Rendering meme with Imgflip API...")
@@ -559,6 +599,10 @@ async function renderMemeImage(
         password: imgflipPassword,
       })
 
+      // IMPORTANT:
+      // We do NOT assume semantic order here.
+      // The captions object is keyed by Imgflip indices text0..textN.
+      // The caption agent is responsible for placing correct content into those indices.
       if (boxCount <= 1) {
         params.append("text0", captions.text0 || "")
       } else if (boxCount === 2) {
