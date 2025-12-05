@@ -18,6 +18,23 @@ try {
   console.warn("⚠️ Could not load Impact.ttf:", e);
 }
 
+// ---------------- WATERMARK FONT (Montserrat) ----------------
+let watermarkFontBase64 = "";
+try {
+  const watermarkFontPath = path.join(
+    process.cwd(),
+    "public",
+    "Montserrat-SemiBoldItalic.ttf"
+  );
+  if (fs.existsSync(watermarkFontPath)) {
+    watermarkFontBase64 = fs.readFileSync(watermarkFontPath).toString("base64");
+  } else {
+    console.warn("⚠️ Could not find Montserrat-SemiBoldItalic.ttf");
+  }
+} catch (e) {
+  console.warn("⚠️ Error loading Montserrat font:", e);
+}
+
 // ------------------- POST -------------------
 export async function POST(request: NextRequest) {
   try {
@@ -28,31 +45,47 @@ export async function POST(request: NextRequest) {
     if (contentType.includes("application/json")) {
       const body = await request.json();
       base64Image = body.imageBase64;
-      if (!base64Image) return NextResponse.json({ error: "imageBase64 required" }, { status: 400 });
+      if (!base64Image)
+        return NextResponse.json(
+          { error: "imageBase64 required" },
+          { status: 400 }
+        );
     }
     // Multipart
     else if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       const blob = formData.get("image");
-      if (!(blob instanceof Blob)) return NextResponse.json({ error: "Invalid file" }, { status: 400 });
+      if (!(blob instanceof Blob))
+        return NextResponse.json({ error: "Invalid file" }, { status: 400 });
       const buffer = Buffer.from(await blob.arrayBuffer());
       const mime = blob.type || "image/jpeg";
       base64Image = `data:${mime};base64,${buffer.toString("base64")}`;
     } else {
-      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+      return NextResponse.json(
+        { error: "Unsupported content type" },
+        { status: 415 }
+      );
     }
 
     const analysis = await analyzeImageWithVision(base64Image);
     const template = await selectMemeTemplate(analysis.description);
-    const captions = await generateCaptions(analysis.description, template, analysis);
+    const captions = await generateCaptions(
+      analysis.description,
+      template,
+      analysis
+    );
 
-    // THIS IS THE FIX: render text **on top of original image** buffer
     const imageUrl = await renderMemeImage(base64Image, captions);
 
-    return NextResponse.json({ meme: { ...captions, template, imageUrl, analysis: analysis.description } });
+    return NextResponse.json({
+      meme: { ...captions, template, imageUrl, analysis: analysis.description },
+    });
   } catch (err) {
     console.error("❌ Meme route error:", err);
-    return NextResponse.json({ error: "Failed to generate meme" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to generate meme" },
+      { status: 500 }
+    );
   }
 }
 
@@ -70,13 +103,15 @@ async function renderMemeImage(
     const width = metadata.width || 800;
     const height = metadata.height || 800;
 
-    // Text settings
-    const maxWidth = width * 0.9; // 90% of image width
+    const maxWidth = width * 0.9;
     const fontSize = Math.max(18, Math.floor(height * 0.08));
     const strokeWidth = Math.max(4, Math.floor(fontSize * 0.12));
     const lineHeight = fontSize * 1.2;
 
-    // Helper to wrap text into multiple lines
+    // Watermark settings
+    const watermarkFontSize = Math.floor(height * 0.035);
+    const watermarkOpacity = 0.25;
+
     const wrapText = (text: string, maxChars: number) => {
       const words = text.split(" ");
       const lines: string[] = [];
@@ -94,12 +129,17 @@ async function renderMemeImage(
       return lines;
     };
 
-    // Estimate characters per line based on width
     const approxCharsPerLine = Math.floor(maxWidth / (fontSize * 0.6));
-    const topLines = wrapText(captions.topText.toUpperCase(), approxCharsPerLine);
-    const bottomLines = wrapText(captions.bottomText.toUpperCase(), approxCharsPerLine);
+    const topLines = wrapText(
+      captions.topText.toUpperCase(),
+      approxCharsPerLine
+    );
+    const bottomLines = wrapText(
+      captions.bottomText.toUpperCase(),
+      approxCharsPerLine
+    );
 
-    // Build SVG with multiple lines
+    // ------------------- SVG WITH WATERMARK -------------------
     const svg = `
       <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -108,12 +148,20 @@ async function renderMemeImage(
               font-family: 'ImpactCustom';
               src: url("data:font/ttf;base64,${impactFontBase64}") format("truetype");
             }
+            @font-face {
+              font-family: 'WatermarkFont';
+              src: url("data:font/ttf;base64,${watermarkFontBase64}") format("truetype");
+            }
           </style>
         </defs>
 
         <style>
           .memeText {
-            font-family: ${impactFontBase64 ? "'ImpactCustom', Impact, Arial, sans-serif" : "Impact, Arial, sans-serif"};
+            font-family: ${
+              impactFontBase64
+                ? "'ImpactCustom', Impact, Arial, sans-serif"
+                : "Impact, Arial, sans-serif"
+            };
             fill: white;
             stroke: black;
             stroke-width: ${strokeWidth}px;
@@ -123,10 +171,39 @@ async function renderMemeImage(
             dominant-baseline: middle;
             paint-order: stroke;
           }
+
+          .watermark {
+            font-family: 'WatermarkFont', Arial, sans-serif;
+            fill: white;
+            opacity: ${watermarkOpacity};
+            font-size: ${watermarkFontSize}px;
+            font-weight: 600;
+            text-anchor: middle;
+          }
         </style>
 
-        ${topLines.map((line, i) => `<text x="${width/2}" y="${Math.floor(height*0.05 + i*lineHeight)}" class="memeText">${escapeXml(line)}</text>`).join("\n")}
-        ${bottomLines.map((line, i) => `<text x="${width/2}" y="${Math.floor(height*0.88 + i*lineHeight)}" class="memeText">${escapeXml(line)}</text>`).join("\n")}
+        ${topLines
+          .map(
+            (line, i) =>
+              `<text x="${width / 2}" y="${Math.floor(
+                height * 0.05 + i * lineHeight
+              )}" class="memeText">${escapeXml(line)}</text>`
+          )
+          .join("\n")}
+
+        ${bottomLines
+          .map(
+            (line, i) =>
+              `<text x="${width / 2}" y="${Math.floor(
+                height * 0.88 + i * lineHeight
+              )}" class="memeText">${escapeXml(line)}</text>`
+          )
+          .join("\n")}
+
+        <!-- WATERMARK -->
+        <text x="${width / 2}" y="${
+      height - height * 0.04
+    }" class="watermark">MemeMachine</text>
       </svg>
     `;
 
@@ -141,26 +218,43 @@ async function renderMemeImage(
   }
 }
 
-
-// Escape SVG text
 function escapeXml(unsafe: string) {
-  return unsafe.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&apos;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return unsafe
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 // ------------------- TEMPLATE & CAPTIONS -------------------
-async function selectMemeTemplate(prompt: string) { return "Generic Meme"; }
+async function selectMemeTemplate(prompt: string) {
+  return "Generic Meme";
+}
 
-async function generateCaptions(prompt: string, template: string, imageAnalysis?: { description: string; emotions: string[]; objects: string[] }) {
-  if (!process.env.OPENAI_API_KEY) return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
+async function generateCaptions(
+  prompt: string,
+  template: string,
+  imageAnalysis?: {
+    description: string;
+    emotions: string[];
+    objects: string[];
+  }
+) {
+  if (!process.env.OPENAI_API_KEY)
+    return { topText: "THIS IMAGE", bottomText: "MADE ME LAUGH" };
 
   try {
     const systemPrompt = `You create funny, punchy meme captions.`;
-    const context = imageAnalysis ? `
+
+    const context = imageAnalysis
+      ? `
 Image:
 - Description: ${imageAnalysis.description}
 - Emotions: ${imageAnalysis.emotions.join(", ")}
 - Objects: ${imageAnalysis.objects.join(", ")}
-` : "";
+`
+      : "";
 
     const requestPrompt = `
 Caption this meme:
@@ -181,7 +275,10 @@ Return JSON exactly like: { "topText": "...", "bottomText": "..." }
       response_format: { type: "json_object" },
     });
 
-    const captions = JSON.parse(response.choices[0]?.message?.content || "{}");
+    const captions = JSON.parse(
+      response.choices[0]?.message?.content || "{}"
+    );
+
     return {
       topText: (captions.topText || "THIS IMAGE").toUpperCase(),
       bottomText: (captions.bottomText || "MADE ME LAUGH").toUpperCase(),
@@ -194,11 +291,18 @@ Return JSON exactly like: { "topText": "...", "bottomText": "..." }
 
 // ------------------- VISION -------------------
 async function analyzeImageWithVision(base64Image: string) {
-  if (!process.env.OPENAI_API_KEY) return { description: "An image that could be turned into a meme", emotions: ["neutral"], objects: ["unknown"] };
+  if (!process.env.OPENAI_API_KEY)
+    return {
+      description: "An image that could be turned into a meme",
+      emotions: ["neutral"],
+      objects: ["unknown"],
+    };
 
   try {
-    const mimeType = base64Image.split(";")[0].replace("data:", "") || "image/jpeg";
-    const pureBase64 = base64Image.split("base64,")[1] || base64Image;
+    const mimeType =
+      base64Image.split(";")[0].replace("data:", "") || "image/jpeg";
+    const pureBase64 =
+      base64Image.split("base64,")[1] || base64Image;
 
     const response = await openai.chat.completions.create({
       model: "gpt-4o",
@@ -206,8 +310,16 @@ async function analyzeImageWithVision(base64Image: string) {
         {
           role: "user",
           content: [
-            { type: "text", text: "Analyze this image and return ONLY JSON with: description, emotions[], objects[]" },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${pureBase64}` } },
+            {
+              type: "text",
+              text: "Analyze this image and return ONLY JSON with: description, emotions[], objects[]",
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:${mimeType};base64,${pureBase64}`,
+              },
+            },
           ],
         },
       ],
@@ -217,7 +329,12 @@ async function analyzeImageWithVision(base64Image: string) {
 
     const content = response.choices[0]?.message?.content;
     const analysis = content ? JSON.parse(content) : {};
-    return { description: analysis.description || "An image", emotions: analysis.emotions || ["neutral"], objects: analysis.objects || ["unknown"] };
+
+    return {
+      description: analysis.description || "An image",
+      emotions: analysis.emotions || ["neutral"],
+      objects: analysis.objects || ["unknown"],
+    };
   } catch (err) {
     console.error("❌ Vision error:", err);
     return { description: "An image", emotions: ["neutral"], objects: ["unknown"] };
