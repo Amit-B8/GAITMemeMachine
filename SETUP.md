@@ -21,6 +21,9 @@ Create a file named `.env.local` in the root folder:
 \`\`\`
 OPENAI_API_KEY=sk-your-key-here
 \`\`\`
+# Imgflip credentials (for meme generation)
+IMGFLIP_USERNAME=your-username-here
+IMGFLIP_PASSWORD=your-password-here
 
 ### Step 4: Start the App
 \`\`\`bash
